@@ -326,7 +326,7 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
     until("the tree to fill", || {
         w.get_screen() == Screen::Workspace
             && t.get_status() == TreeStatus::Populated
-            && t.get_rows().row_count() == 9
+            && t.get_rows().row_count() == 7
     })
     .await;
     assert_eq!(
@@ -339,18 +339,13 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
             "orders",
             "audit",
             "billing",
-            "other",
-            "postgres"
         ],
-        "databases, then the current database's schemas (system schemas hidden), the \
-         current schema open with its tables and a view"
+        "only the open database, then its schemas (system schemas hidden), the current \
+         schema open with its tables and a view; the server's other databases are not rows"
     );
     let rows: Vec<_> = t.get_rows().iter().collect();
     assert_eq!(rows[0].kind, TreeRowKind::Database);
-    assert!(
-        rows[0].active && !rows[7].active,
-        "the connected database is marked"
-    );
+    assert!(rows[0].active, "the connected database is marked");
     assert_eq!(rows[1].kind, TreeRowKind::Schema);
     assert!(rows[1].active, "the schema other tools act on is marked");
     assert_eq!(rows[3].kind, TreeRowKind::View);
@@ -368,7 +363,7 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
     })
     .await;
     t.invoke_clear_filter();
-    until("the full tree back", || t.get_rows().row_count() == 9).await;
+    until("the full tree back", || t.get_rows().row_count() == 7).await;
     assert!(
         !labels(&w).contains(&"invoices".to_string()),
         "searching did not open billing for good"
@@ -394,8 +389,6 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
             "billing",
             "invoices",
             "payments",
-            "other",
-            "postgres"
         ]
     );
 
@@ -789,7 +782,16 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
     // ---- Create Database ------------------------------------------------------------------------------
     right_click_row(&w, row_of(&w, "app"));
     until("the database menu", || t.get_menu_visible()).await;
-    assert_eq!(menu_labels(&w), ["Refresh", "Create Database…"]);
+    assert_eq!(
+        menu_labels(&w),
+        [
+            "Refresh",
+            "Switch to other",
+            "Switch to postgres",
+            "Create Database…"
+        ],
+        "the other databases are reached from here"
+    );
     choose(&w, "Create Database");
     until("the dialog", || t.get_create_db_visible()).await;
     assert!(!t.get_create_db_can_create(), "nothing typed yet");
@@ -819,10 +821,6 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
     );
     t.invoke_create_db_confirm();
     until("the dialog to close", || !t.get_create_db_visible()).await;
-    until("the new database to be listed", || {
-        labels(&w).contains(&"reporting".to_string())
-    })
-    .await;
     assert_eq!(
         pg.sql(
             "postgres",
@@ -837,10 +835,18 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
     // ---- switch database: open tables are closed, the tree is the new one's ---------------------------
     assert!(tab_titles(&w).iter().any(|x| x == "billing.invoices"));
     sleep(Duration::from_millis(700)).await;
-    double_click_row(&w, row_of(&w, "other"));
+    right_click_row(&w, row_of(&w, "app"));
+    // The database just created is not a row either; it joins the ones the
+    // menu offers.
+    until("the new database to be offered", || {
+        t.get_menu_visible() && menu_labels(&w).contains(&"Switch to reporting".to_string())
+    })
+    .await;
+    choose(&w, "Switch to other");
     until("the switch", || {
-        labels(&w).first().is_some_and(|l| l == "app")
+        labels(&w).first().is_some_and(|l| l == "other")
             && t.get_rows().iter().any(|r| r.active && r.label == "other")
+            && !labels(&w).contains(&"app".to_string())
     })
     .await;
     until("the new database's tables", || {

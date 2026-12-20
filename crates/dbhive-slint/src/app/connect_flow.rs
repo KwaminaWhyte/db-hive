@@ -30,6 +30,7 @@ use dbhive_ui_model::connect_flow::{
 use dbhive_ui_model::connection_editor::password_label;
 use dbhive_ui_model::connection_folders::{self as folders, Entry};
 use dbhive_ui_model::file_pick::{self, PickRequest};
+use dbhive_ui_model::home_recent;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::{with_ctx, Ctx};
@@ -38,7 +39,7 @@ use crate::file_dialog::{self, FilePicker};
 use crate::{
     runtime, AppWindow, BackupState, BrowseTarget, ConnectionEditorState, ConnectionFormData,
     ConnectionItem, ConnectionLostState, ConnectionsState, FileBrowse, ImportExportState,
-    PasswordPromptState, ResultsState, Tone,
+    PasswordPromptState, RecentItem, ResultsState, Tone,
 };
 
 /// Where the collapsed folders are remembered.
@@ -113,6 +114,9 @@ pub(super) struct FlowSession {
     /// `(profile id, stored)` from the editor's last keychain lookup.
     editor_stored: Option<(String, bool)>,
     browsing: bool,
+    /// `(connection id, statement)` picked from the recent queries: opened
+    /// in a tab once that connection's workspace has put its tabs back.
+    pending_sql: Option<(String, String)>,
 }
 
 impl Default for FlowSession {
@@ -131,6 +135,7 @@ impl Default for FlowSession {
             lost: None,
             editor_stored: None,
             browsing: false,
+            pending_sql: None,
         }
     }
 }
@@ -214,6 +219,10 @@ impl Ctx {
             .flow
             .forget_after_connect
             .remove(id);
+        if !ok {
+            // Nothing to open the picked query on.
+            self.clear_pending_sql();
+        }
         if ok && forget {
             let secrets = self.session.borrow().flow.secrets.clone();
             let id = id.to_string();
@@ -273,6 +282,7 @@ impl Ctx {
     }
 
     fn prompt_cancel(&self) {
+        self.clear_pending_sql();
         self.session.borrow_mut().flow.prompt = None;
         self.prompt_project();
     }
@@ -369,8 +379,85 @@ impl Ctx {
         if let Some(w) = self.window.upgrade() {
             let summary = folders::summary(profiles.len(), folders::folder_names(profiles).len());
             w.global::<ConnectionsState>().set_summary(summary.into());
+            w.global::<ConnectionsState>()
+                .set_recent(ModelRc::new(VecModel::from(self.recent_items(profiles))));
         }
         items
+    }
+
+    // -- Recent queries --------------------------------------------------------
+
+    /// The side panel's rows. Built under the state lock from borrowed
+    /// history, so nothing is cloned but the few rows shown.
+    fn recent_items(&self, profiles: &[ConnectionProfile]) -> Vec<RecentItem> {
+        let recent = {
+            let g = self.state.lock().unwrap();
+            home_recent::recent_queries(
+                &g.query_history,
+                profiles,
+                chrono::Utc::now(),
+                home_recent::RECENT_LIMIT,
+            )
+        };
+        recent
+            .into_iter()
+            .map(|r| RecentItem {
+                id: r.id.into(),
+                summary: r.summary.into(),
+                detail: format!("{} \u{b7} {}", r.connection_name, r.when).into(),
+            })
+            .collect()
+    }
+
+    /// Open a recent query: go to its connection (connecting first if it is
+    /// not open) and put the statement in a tab. It is not run.
+    fn open_recent(self: &Rc<Self>, history_id: &str) {
+        {
+            let s = self.session.borrow();
+            if s.connecting.is_some() || s.flow.checking.is_some() || s.flow.prompt.is_some() {
+                return;
+            }
+        }
+        let entry = {
+            let g = self.state.lock().unwrap();
+            g.query_history
+                .iter()
+                .find(|h| h.id == history_id)
+                .map(|h| (h.connection_id.clone(), h.query.clone()))
+        };
+        let Some((connection_id, sql)) = entry else {
+            return;
+        };
+        if self.find_profile(&connection_id).is_none() {
+            return;
+        }
+        self.session.borrow_mut().flow.pending_sql = Some((connection_id.clone(), sql));
+        self.connect_or_open(connection_id);
+    }
+
+    /// Forget a picked recent query: a plain connect opens no statement.
+    pub(super) fn clear_pending_sql(&self) {
+        self.session.borrow_mut().flow.pending_sql = None;
+    }
+
+    /// Put the picked recent query in a tab, if this workspace is the one it
+    /// was picked for. Called once the workspace's saved tabs are back, so it
+    /// adds to them instead of standing in their way.
+    pub(super) fn open_pending_sql(&self) {
+        let sql = {
+            let mut s = self.session.borrow_mut();
+            match s.flow.pending_sql.take() {
+                Some((id, sql)) if id == s.workspace.connection_id => sql,
+                _ => return,
+            }
+        };
+        let blank = dbhive_ui_model::saved_tabs::is_pristine(&self.session.borrow().workspace.tabs);
+        if blank {
+            // The empty tab a workspace starts with: fill it.
+            self.insert_into_active_query(&sql);
+        } else {
+            self.open_query_tab_with(&sql);
+        }
     }
 
     fn toggle_folder(&self, key: &str) {
@@ -663,6 +750,7 @@ pub(super) fn wire(window: &AppWindow, ctx: &Rc<Ctx>) {
 
     on!(ConnectionsState, on_toggle_folder, |c, key| c
         .toggle_folder(&key));
+    on!(ConnectionsState, on_open_recent, |c, id| c.open_recent(&id));
 
     on!(ConnectionEditorState, on_folder_changed, |c, t| c
         .edit_form(|f| f.folder = t.to_string()));

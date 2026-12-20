@@ -579,11 +579,7 @@ impl Ctx {
                 _ => self.tree_refresh_schema(&schema),
             },
             (MenuAction::CreateTable, _) => self.tree_create_table_in(&schema),
-            (MenuAction::SwitchDatabase, _) => {
-                if let NodeId::Database(db) = id {
-                    self.tree_switch_database(db);
-                }
-            }
+            (MenuAction::SwitchDatabase(db), _) => self.tree_switch_database(db),
             (MenuAction::CreateDatabase, _) => self.tree_create_database_open(),
             (MenuAction::ImportData, table) => {
                 // The wizard imports into the current schema, so this one

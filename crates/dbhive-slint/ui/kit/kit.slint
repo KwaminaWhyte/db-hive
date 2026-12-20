@@ -215,6 +215,8 @@ component TabChip inherits Rectangle {
     callback closed;
     // A right click, in window coordinates.
     callback context(length, length);
+    // A vertical wheel turn over the chip: the bar scrolls sideways with it.
+    callback wheel(length);
 
     width: 168px;
     background: root.active ? Theme.background : touch.has-hover ? Theme.hover : transparent;
@@ -236,6 +238,15 @@ component TabChip inherits Rectangle {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+        }
+        // A plain mouse wheel only turns vertically. Sideways turns (a
+        // trackpad) are left to the strip itself.
+        scroll-event(e) => {
+            if (e.delta-x == 0 && e.delta-y != 0) {
+                root.wheel(e.delta-y);
+                return accept;
+            }
+            return reject;
         }
     }
 
@@ -313,6 +324,10 @@ component TabChip inherits Rectangle {
 
 // The row of open tabs, with a "+" at the end for a new one.
 //
+// The tabs sit in a strip that scrolls sideways once they outgrow the bar, so
+// opening more never widens the screen under it. The strip follows the active
+// tab, and the "+" stays in view at its end.
+//
 // It takes the keyboard like a tab list: Tab moves focus onto it, Left and
 // Right (and Home and End) pick the neighbouring tab, Delete closes the
 // focused one and the menu key or Shift+F10 opens its context menu. Keys it
@@ -334,6 +349,27 @@ export component TabBar inherits Rectangle {
     height: 38px;
     background: Theme.sidebar;
     changed focus-tick => { scope.focus(); }
+
+    property <length> tab-width: 168px;
+    property <int> count: root.tabs.length;
+    // The furthest left the strip's content may sit (zero or negative).
+    property <length> min-x: min(0px, strip.width - strip.content-width);
+
+    // Keep the strip within its content, then bring the active tab into view.
+    function reveal() {
+        if (strip.content-x < root.min-x) {
+            strip.content-x = root.min-x;
+        }
+        if (root.active >= 0 && root.active * root.tab-width < -strip.content-x) {
+            strip.content-x = -root.active * root.tab-width;
+        } else if (root.active >= 0
+            && (root.active + 1) * root.tab-width > strip.width - strip.content-x) {
+            strip.content-x = strip.width - (root.active + 1) * root.tab-width;
+        }
+    }
+    changed active => { root.reveal(); }
+    changed count => { root.reveal(); }
+    changed min-x => { root.reveal(); }
 
     scope := FocusScope {
         accessible-role: tab-list;
@@ -364,7 +400,7 @@ export component TabBar inherits Rectangle {
             }
             if (root.active >= 0 && (e.text == Key.Menu || (e.modifiers.shift && e.text == Key.F10))) {
                 root.context(root.active,
-                    root.absolute-position.x + root.active * 168px + 24px,
+                    root.absolute-position.x + strip.content-x + root.active * root.tab-width + 24px,
                     root.absolute-position.y + root.height - 6px);
                 return accept;
             }
@@ -372,17 +408,33 @@ export component TabBar inherits Rectangle {
         }
 
         HorizontalLayout {
-            alignment: start;
             spacing: 0;
-            for t[i] in root.tabs: TabChip {
-                info: t;
-                active: i == root.active;
-                ring: scope.has-focus && i == root.active;
-                selected => { root.selected(i); }
-                closed => { root.closed(i); }
-                context(x, y) => { root.context(i, x, y); }
+            strip := Flickable {
+                // As wide as its tabs while there is room, never wider than
+                // the bar leaves it, and no minimum: the bar does not grow.
+                horizontal-stretch: 0;
+                min-width: 0px;
+                preferred-width: self.content-width;
+                max-width: self.content-width;
+                content-width: root.count * root.tab-width;
+                content-height: self.height;
+                for t[i] in root.tabs: TabChip {
+                    x: i * root.tab-width;
+                    width: root.tab-width;
+                    height: parent.height;
+                    info: t;
+                    active: i == root.active;
+                    ring: scope.has-focus && i == root.active;
+                    selected => { root.selected(i); }
+                    closed => { root.closed(i); }
+                    context(x, y) => { root.context(i, x, y); }
+                    wheel(d) => {
+                        strip.content-x = max(root.min-x, min(0px, strip.content-x + d));
+                    }
+                }
             }
             VerticalLayout {
+                horizontal-stretch: 0;
                 alignment: center;
                 padding-left: 6px;
                 Button {
@@ -393,6 +445,7 @@ export component TabBar inherits Rectangle {
                     clicked => { root.add(); }
                 }
             }
+            Rectangle { horizontal-stretch: 1; }
         }
     }
     Rectangle {
@@ -497,6 +550,39 @@ export component BrandMark inherits VerticalLayout {
         font-size: Theme.size-body;
         horizontal-alignment: center;
         wrap: word-wrap;
+    }
+}
+
+// The brand on one line, for the head of a panel that has content under it:
+// a small app icon, the name, and the tagline beneath.
+export component BrandRow inherits HorizontalLayout {
+    in property <string> tagline;
+    spacing: 12px;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: center;
+        Image {
+            source: @image-url("../assets/hive-mark.png");
+            width: 40px;
+            height: 40px;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: "DB Hive";
+            color: Theme.foreground;
+            font-size: Theme.size-heading;
+            font-weight: 600;
+        }
+        if root.tagline != "": Text {
+            text: root.tagline;
+            color: Theme.muted-foreground;
+            font-size: Theme.size-small;
+            overflow: elide;
+        }
     }
 }
 
@@ -1023,7 +1109,7 @@ export component DetailRow inherits Rectangle {
                     text: root.title;
                     color: Theme.foreground;
                     font-size: root.mono-title ? Theme.size-mono : Theme.size-label;
-                    font-family: root.mono-title ? "Menlo" : "";
+                    font-family: root.mono-title ? Theme.font-code : "";
                     font-weight: root.selected ? 600 : 400;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -1480,7 +1566,7 @@ export component CodeBlock inherits Rectangle {
             text: root.text;
             color: root.tone == Tone.danger ? Theme.destructive : Theme.foreground;
             font-size: Theme.size-mono;
-            font-family: "Menlo";
+            font-family: Theme.font-code;
             wrap: word-wrap;
             overflow: elide;
             height: min(self.preferred-height, root.max-lines * Theme.size-mono * 1.45);
@@ -1540,7 +1626,7 @@ export component FactRow inherits HorizontalLayout {
         text: root.value;
         color: Theme.foreground;
         font-size: root.mono ? Theme.size-mono : Theme.size-label;
-        font-family: root.mono ? "Menlo" : "";
+        font-family: root.mono ? Theme.font-code : "";
         wrap: word-wrap;
     }
 }
@@ -1955,7 +2041,7 @@ export component ResultViewText inherits Rectangle {
     in property <[ResultViewLine]> lines;
     // Longest line in characters, for the sideways scroll.
     in property <int> max-columns;
-    in property <string> mono-family: "Menlo";
+    in property <string> mono-family: Theme.font-code;
     in property <length> mono-size: Theme.size-mono;
     in property <string> label: "Results as text";
 
@@ -2087,7 +2173,7 @@ export component ResultViewError inherits Rectangle {
         Text {
             text: root.detail;
             color: Theme.foreground;
-            font-family: "Menlo";
+            font-family: Theme.font-code;
             font-size: Theme.size-mono;
             wrap: word-wrap;
         }
@@ -2887,7 +2973,7 @@ export component AiTurnCard inherits Rectangle {
             text: root.body;
             color: root.failed ? Theme.destructive : root.user ? Theme.muted-foreground : Theme.foreground;
             font-size: root.user ? Theme.size-mono : Theme.size-label;
-            font-family: root.user ? "Menlo" : "";
+            font-family: root.user ? Theme.font-code : "";
             wrap: word-wrap;
         }
 
@@ -2955,7 +3041,7 @@ export component AiScrollText inherits Rectangle {
                 text: root.text;
                 color: Theme.foreground;
                 font-size: Theme.size-mono;
-                font-family: "Menlo";
+                font-family: Theme.font-code;
                 wrap: word-wrap;
             }
         }
@@ -3163,7 +3249,7 @@ export component TreeCodeView inherits Rectangle {
                 text: root.text;
                 color: Theme.foreground;
                 font-size: Theme.size-mono;
-                font-family: "Menlo";
+                font-family: Theme.font-code;
                 wrap: word-wrap;
             }
         }

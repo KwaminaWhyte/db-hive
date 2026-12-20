@@ -14,6 +14,9 @@ export struct GridColumn {
     // widths of the columns before them.
     x: length,
     width: length,
+    // The column holds numbers: header and cells are right-aligned, so
+    // digits line up by place value.
+    numeric: bool,
 }
 
 export struct GridCell {
@@ -137,7 +140,7 @@ export component ResultsGrid inherits Rectangle {
                         padding-left: 12px;
                         padding-right: 8px;
                         spacing: 4px;
-                        alignment: start;
+                        alignment: col.numeric ? end : start;
                         Text {
                             text: col.title;
                             color: index == root.sort-column ? Theme.foreground : Theme.muted-foreground;
@@ -251,7 +254,9 @@ export component ResultsGrid inherits Rectangle {
                             color: cell.is-null || cell.placeholder || row.deleted ? Theme.dim-foreground : Theme.foreground;
                             font-italic: cell.is-null || cell.placeholder;
                             font-size: Theme.size-body;
+                            font-family: Theme.font-data;
                             vertical-alignment: center;
+                            horizontal-alignment: root.columns[c].numeric && !cell.is-null ? right : left;
                             overflow: elide;
                         }
                         // The cell being edited: a text box over it. Enter or

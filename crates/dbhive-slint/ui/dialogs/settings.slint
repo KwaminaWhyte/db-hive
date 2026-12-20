@@ -57,6 +57,8 @@ export struct SettingsData {
     font-size: string,
     font-size-error: string,
     font-family: string,
+    ui-font: string,
+    data-font: string,
     line-numbers: bool,
     minimap: bool,
     word-wrap: bool,
@@ -92,6 +94,8 @@ export component SettingsDialog inherits Rectangle {
     callback accent-text-changed(string);
     callback font-size-changed(string);
     callback font-family-changed(string);
+    callback ui-font-changed(string);
+    callback data-font-changed(string);
     callback toggle-line-numbers;
     callback toggle-minimap;
     callback toggle-word-wrap;
@@ -354,6 +358,26 @@ export component SettingsDialog inherits Rectangle {
                             if root.data.section == 1: Card {
                                 VerticalLayout {
                                     SettingRow {
+                                        title: "Interface font";
+                                        description: "Menus, labels and buttons. Leave empty for the system font.";
+                                        TextField {
+                                            width: 250px;
+                                            text: root.data.ui-font;
+                                            placeholder: "System font";
+                                            edited(t) => { root.ui-font-changed(t); }
+                                        }
+                                    }
+                                    SettingRow {
+                                        title: "Data grid font";
+                                        description: "Cells in result and table grids. Leave empty to use the interface font.";
+                                        TextField {
+                                            width: 250px;
+                                            text: root.data.data-font;
+                                            placeholder: "Interface font";
+                                            edited(t) => { root.data-font-changed(t); }
+                                        }
+                                    }
+                                    SettingRow {
                                         title: "Editor font size";
                                         description: "Pixels, 10 to 24. Applied to the SQL editor as you type.";
                                         error: root.data.font-size-error;
@@ -365,7 +389,7 @@ export component SettingsDialog inherits Rectangle {
                                     }
                                     SettingRow {
                                         title: "Editor font family";
-                                        description: "The first family named. A missing or proportional font falls back to the platform's monospace one.";
+                                        description: "Also used for SQL and type names elsewhere. A missing or proportional font falls back to the platform's monospace one.";
                                         TextField {
                                             width: 250px;
                                             text: root.data.font-family;

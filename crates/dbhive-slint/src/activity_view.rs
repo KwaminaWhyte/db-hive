@@ -11,7 +11,7 @@ use dbhive_ui_model::activity_monitor::StatusTone;
 use dbhive_ui_model::activity_panel::{BarRow, ChartView, LogDetail, Tile};
 use slint::{ModelRc, VecModel};
 
-use crate::grid_model::{layout_columns, LazyRows};
+use crate::grid_model::{layout_columns_aligned, LazyRows};
 use crate::workspace_model::to_grid_rows;
 use crate::{
     ChartLine, GridColumn, GridRow, MonitorBar, MonitorChart, MonitorChip, MonitorFact,
@@ -121,7 +121,8 @@ pub fn chart(view: Option<&ChartView>) -> MonitorChart {
 /// results grid expects, so a page of 250 logs costs no more than a 50k row
 /// result.
 pub fn grid(result: &QueryResult, widths: &[f32]) -> (ModelRc<GridColumn>, ModelRc<GridRow>, f32) {
-    let (columns, total) = layout_columns(&result.columns, widths);
+    let numeric = dbhive_ui_model::results_grid::numeric_columns(result);
+    let (columns, total) = layout_columns_aligned(&result.columns, widths, &numeric);
     let rows = ModelRc::new(LazyRows::new(Rc::new(to_grid_rows(result))));
     (columns, rows, total)
 }

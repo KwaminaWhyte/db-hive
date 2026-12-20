@@ -466,7 +466,7 @@ component EditColumnsStep inherits VerticalLayout {
                     text: r.type-label;
                     color: Theme.muted-foreground;
                     font-size: Theme.size-mono;
-                    font-family: "Menlo";
+                    font-family: Theme.font-code;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -620,7 +620,7 @@ component PreviewStep inherits VerticalLayout {
                                 text: r.sql;
                                 color: Theme.foreground;
                                 font-size: Theme.size-mono;
-                                font-family: "Menlo";
+                                font-family: Theme.font-code;
                                 wrap: word-wrap;
                             }
                             if r.status == 1: Text {

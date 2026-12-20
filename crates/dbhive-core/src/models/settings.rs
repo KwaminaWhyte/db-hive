@@ -118,6 +118,16 @@ pub struct ThemeSettings {
     /// Font family for SQL editor
     pub editor_font_family: String,
 
+    /// Font family for the interface (menus, labels, buttons). Empty means
+    /// the system font. Absent from files written before it existed.
+    #[serde(default)]
+    pub ui_font_family: String,
+
+    /// Font family for result and table grids. Empty means the interface
+    /// font.
+    #[serde(default)]
+    pub data_font_family: String,
+
     /// Enable line numbers in SQL editor
     pub editor_line_numbers: bool,
 
@@ -135,6 +145,8 @@ impl Default for ThemeSettings {
             accent_color: "#f59e0b".to_string(), // Amber/Honey gold
             editor_font_size: 14,
             editor_font_family: "Monaco, 'Courier New', monospace".to_string(),
+            ui_font_family: String::new(),
+            data_font_family: String::new(),
             editor_line_numbers: true,
             editor_minimap: false,
             editor_word_wrap: false,

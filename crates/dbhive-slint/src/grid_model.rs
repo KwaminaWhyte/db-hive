@@ -103,15 +103,28 @@ impl Model for LazyRows {
 
 /// Lay columns out left to right. Returns the columns and the total width.
 pub fn layout_columns(titles: &[String], widths: &[f32]) -> (ModelRc<GridColumn>, f32) {
+    layout_columns_aligned(titles, widths, &[])
+}
+
+/// As [`layout_columns`], with the columns flagged in `numeric` right-aligned
+/// (`dbhive_ui_model::results_grid::numeric_columns`). A column past the end
+/// of `numeric` is left-aligned.
+pub fn layout_columns_aligned(
+    titles: &[String],
+    widths: &[f32],
+    numeric: &[bool],
+) -> (ModelRc<GridColumn>, f32) {
     let mut x = 0.0_f32;
     let cols: Vec<GridColumn> = titles
         .iter()
         .zip(widths)
-        .map(|(t, w)| {
+        .enumerate()
+        .map(|(i, (t, w))| {
             let col = GridColumn {
                 title: t.to_uppercase().into(),
                 x,
                 width: *w,
+                numeric: numeric.get(i).copied().unwrap_or(false),
             };
             x += w;
             col

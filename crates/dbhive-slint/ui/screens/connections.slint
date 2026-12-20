@@ -3,13 +3,14 @@
 // Rust supplies the list already filtered and sorted; this file only draws it
 // and reports intents. It holds no state of its own beyond the search text.
 //
-// Layout follows the original welcome screen: a brand panel on the left, the
-// connection list on the right. The brand panel drops out of narrow windows so
-// the list keeps its room.
+// A side panel on the left, the connection list on the right. Until a query
+// has been run the side panel is the welcome brand; after that it lists the
+// recent queries, so the space is something to pick up from rather than a
+// logo. The side panel drops out of narrow windows so the list keeps its room.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Tone, ButtonVariant, Icon, Button, Badge, TextField, BrandMark,
-    Divider, Banner, EmptyState, CollapseHeader } from "../kit/kit.slint";
+import { Theme, Icons, Tone, ButtonVariant, Icon, Button, Badge, TextField, BrandMark, BrandRow,
+    Divider, Banner, EmptyState, CollapseHeader, DetailRow, SectionLabel } from "../kit/kit.slint";
 import { PluginsState, PluginToolbarHost } from "plugins_panel.slint";
 
 export struct ConnectionItem {
@@ -35,11 +36,23 @@ export struct ConnectionItem {
     collapsed: bool,
 }
 
+// One recent query (dbhive_ui_model::home_recent): `id` is the history
+// entry, `detail` the preformatted "connection · 5m ago".
+export struct RecentItem {
+    id: string,
+    summary: string,
+    detail: string,
+}
+
 // Folder grouping (dbhive_ui_model::connection_folders). Rust fills the
 // summary line; a header click raises `toggle-folder` with the folder's key.
+// `recent` is the side panel's list; a click raises `open-recent` with the
+// history entry's id.
 export global ConnectionsState {
     in property <string> summary;
+    in property <[RecentItem]> recent;
     callback toggle-folder(string);
+    callback open-recent(string);
 }
 
 component DriverChip inherits Rectangle {
@@ -89,8 +102,9 @@ component ConnectionRow inherits Rectangle {
 
     accessible-role: button;
     accessible-label: root.item.name;
+    // Connecting an open connection goes back to its workspace.
     accessible-action-default => {
-        if (!root.item.connected && !root.item.connecting) {
+        if (!root.item.connecting) {
             root.connect();
         }
     }
@@ -98,7 +112,7 @@ component ConnectionRow inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
-            if (!root.item.connected && !root.item.connecting) {
+            if (!root.item.connecting) {
                 root.connect();
             }
         }
@@ -218,11 +232,46 @@ export component ConnectionsScreen inherits Rectangle {
         spacing: 0;
 
         if root.width >= 860px: Rectangle {
-            width: max(300px, root.width * 0.38);
+            width: min(420px, max(300px, root.width * 0.32));
             background: Theme.sidebar;
-            BrandMark {
+
+            if ConnectionsState.recent.length == 0: BrandMark {
                 tagline: "The modern database desktop app";
             }
+
+            if ConnectionsState.recent.length > 0: VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 24px;
+                padding-bottom: 12px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    BrandRow {
+                        tagline: "The modern database desktop app";
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-top: 8px;
+                    SectionLabel { text: "RECENT QUERIES"; }
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        for recent in ConnectionsState.recent: DetailRow {
+                            title: recent.summary;
+                            subtitle: recent.detail;
+                            mono-title: true;
+                            clicked => { ConnectionsState.open-recent(recent.id); }
+                        }
+                    }
+                }
+            }
+
             Rectangle {
                 x: parent.width - 1px;
                 width: 1px;

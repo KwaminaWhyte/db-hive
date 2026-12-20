@@ -49,14 +49,15 @@ scripts/check-ui-tokens.sh                    # ratchet, 5 known literals
 ## What is built
 
 Connections (folders, favourites, SSH tunnels, colour tags, password prompt,
-keychain, connection-lost recovery), multi-window, command palette with live
+keychain, connection-lost recovery, recent queries on the connections screen
+that connect and open in a tab without running), multi-window, command palette with live
 rebindable shortcuts, SQL editor with autocomplete and Stop, query tabs with
 context menu and remembered layout, results grid with filter and sort, cell
 selection and copy, CSV and JSON export, text and JSON views, Bar, Line, Area
 and Scatter charts, an EXPLAIN plan tree, inline
 row editing with a reviewed atomic commit, table inspector with structure and
 keyset paging (offset only when a filter or a non-key sort is in play),
-schema tree with schemas, views, routines, context menus, Import Data, Create
+schema tree of the open database only with schemas, views, routines, context menus, Import Data, Create
 Database and Drop Table behind a typed confirmation, routine execution with
 arguments, query builder, table create/edit dialogs, ER diagram, schema
 designer, import wizard (CSV/TSV/TXT/XLSX/XLS and `.sql` files), SQL dump
@@ -95,6 +96,25 @@ diagram on a non-default schema.
 - Two windows editing Settings at once: opening Settings reloads the file
   unless the draft is dirty, but a window that never opens it keeps its
   startup copy for behavior such as the query timeout.
+- Number columns are right-aligned by the type of the values the driver
+  returned (first 200 rows). A NUMERIC too large for a float arrives as text
+  and makes its column left-aligned.
+- The schema tree lists only the open database; the others are in its
+  right-click menu ("Switch to ..."), at most 20. There is no searchable
+  database picker yet, and the menu was not clicked in the real window.
+- Fonts are set per section by typing a family name; there is no list of
+  installed fonts to pick from, and a name that is not installed silently
+  falls back. Dialog titles and the native menu bar follow the system.
+- Dialog scrolling was reported as slow. `examples/modal_perf.rs` holds 108
+  to 120 frames a second on the GPU renderer with About or Settings open,
+  being scrolled, over a 5,000 row grid, in a debug build. The cause was not
+  found by measurement; it needs a hands-on check.
+- The tab strip scrolls sideways and follows the active tab. Checked in
+  snapshots with 14 tabs; wheel and trackpad scrolling were not tried in the
+  real window.
+- Recent queries were checked in snapshots and by a controller test on
+  SQLite, not clicked in the real window or against a connection that asks
+  for a password.
 - Menus and keyboard focus were not clicked through in the real window; the
   button and Redis paths were. Repeat that walkthrough after a menu change.
 

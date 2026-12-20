@@ -38,7 +38,12 @@ fn generate_theme() -> String {
          \x20   in-out property <color> accent-custom-color: transparent;\n\
          \x20   in-out property <color> accent-custom-foreground: transparent;\n\
          \x20   in-out property <length> editor-font-size: 13px;\n\
-         \x20   in-out property <bool> editor-line-numbers: true;\n\n\
+         \x20   in-out property <bool> editor-line-numbers: true;\n\
+         \x20   // Fonts per section. Empty means the window's default font.\n\
+         \x20   in-out property <string> font-ui: \"\";\n\
+         \x20   in-out property <string> font-data: \"\";\n\
+         \x20   // Code shown outside the editor: statements, DDL, type names.\n\
+         \x20   in-out property <string> font-code: \"Menlo\";\n\n\
          \x20   // Drop shadow under dialogs.\n\
          \x20   out property <color> shadow: #00000070;\n\
          \x20   // Dims what sits behind a dialog stacked on another dialog.\n\

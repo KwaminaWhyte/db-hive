@@ -134,6 +134,8 @@ pub fn data(ed: &SettingsEditor, view: &View) -> SettingsData {
         font_size: ed.number_text(NumberField::EditorFontSize).into(),
         font_size_error: err(NumberField::EditorFontSize),
         font_family: d.theme.editor_font_family.as_str().into(),
+        ui_font: d.theme.ui_font_family.as_str().into(),
+        data_font: d.theme.data_font_family.as_str().into(),
         line_numbers: d.theme.editor_line_numbers,
         minimap: d.theme.editor_minimap,
         word_wrap: d.theme.editor_word_wrap,

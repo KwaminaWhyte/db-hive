@@ -54,6 +54,19 @@ pub fn font_choice(setting: &str, os: &str) -> FontChoice {
     FontChoice { family, fallback }
 }
 
+/// The family a free-form font setting names, for a section that may use any
+/// font (the interface, the data grids): the first family in the list that is
+/// not a generic CSS one. Empty means "no preference", which the window reads
+/// as its default font.
+pub fn family_name(setting: &str) -> String {
+    setting
+        .split(',')
+        .map(|f| f.trim().trim_matches(|c| c == '\'' || c == '"').trim())
+        .find(|f| !f.is_empty() && !GENERIC.iter().any(|g| g.eq_ignore_ascii_case(f)))
+        .unwrap_or("")
+        .to_string()
+}
+
 /// One row of a wrapped line: its pieces and the column each starts at,
 /// counted from the row's left edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +142,18 @@ mod tests {
 
     fn line(parts: &[(&str, u8)]) -> Vec<(String, u8)> {
         parts.iter().map(|(t, k)| (t.to_string(), *k)).collect()
+    }
+
+    #[test]
+    fn a_section_font_is_the_first_real_family_or_no_preference() {
+        assert_eq!(family_name("Inter"), "Inter");
+        assert_eq!(
+            family_name(" 'Helvetica Neue', sans-serif "),
+            "Helvetica Neue"
+        );
+        assert_eq!(family_name("system-ui, \"IBM Plex Sans\""), "IBM Plex Sans");
+        assert_eq!(family_name(""), "");
+        assert_eq!(family_name("sans-serif"), "");
     }
 
     #[test]

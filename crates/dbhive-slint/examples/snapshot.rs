@@ -141,8 +141,14 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                         let cols =
                             vec!["id".to_string(), "name".to_string(), "revenue".to_string()];
                         let widths = vec![80.0f32, 240.0, 160.0];
-                        let (columns, width) =
-                            dbhive_slint::grid_model::layout_columns(&cols, &widths);
+                        let (columns, width) = {
+                            // Typed as numbers by the driver in the real app.
+                            let numeric: Vec<bool> =
+                                cols.iter().map(|c| c == "id" || c == "revenue").collect();
+                            dbhive_slint::grid_model::layout_columns_aligned(
+                                &cols, &widths, &numeric,
+                            )
+                        };
                         c.set_workspace_columns(columns);
                         c.set_workspace_grid_width(width);
                         let rows: Vec<Vec<Option<String>>> = (1..=6)
@@ -288,8 +294,12 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                     c.set_confirm_label("Run anyway".into());
                     c.set_show_confirm(true);
                 }
-            } else if name == "workspace" || name == "workspace-light" || name == "workspace-long" {
-                c.set_workspace_tabs(slint::ModelRc::new(slint::VecModel::from(vec![
+            } else if name == "workspace"
+                || name == "workspace-light"
+                || name == "workspace-long"
+                || name == "workspace-many-tabs"
+            {
+                let mut tabs = vec![
                     TabInfo {
                         title: "customers".into(),
                         query: false,
@@ -300,8 +310,23 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                         query: true,
                         busy: false,
                     },
-                ])));
-                c.set_workspace_active_tab(0);
+                ];
+                // More tabs than fit: the strip scrolls to the active one
+                // (the last) and the window keeps its width.
+                if name == "workspace-many-tabs" {
+                    tabs.extend((2..14).map(|i| TabInfo {
+                        title: format!("Query {i}").into(),
+                        query: true,
+                        busy: false,
+                    }));
+                }
+                let last = tabs.len() as i32 - 1;
+                c.set_workspace_tabs(slint::ModelRc::new(slint::VecModel::from(tabs)));
+                c.set_workspace_active_tab(if name == "workspace-many-tabs" {
+                    last
+                } else {
+                    0
+                });
                 c.set_workspace_result_title("customers".into());
                 c.set_workspace_has_result(true);
                 c.set_workspace_result_summary("8 rows · 12ms".into());
@@ -313,7 +338,12 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                     "plan".to_string(),
                 ];
                 let widths = vec![80.0f32, 220.0, 260.0, 140.0];
-                let (columns, width) = dbhive_slint::grid_model::layout_columns(&cols, &widths);
+                let (columns, width) = {
+                    // Typed as numbers by the driver in the real app.
+                    let numeric: Vec<bool> =
+                        cols.iter().map(|c| c == "id" || c == "revenue").collect();
+                    dbhive_slint::grid_model::layout_columns_aligned(&cols, &widths, &numeric)
+                };
                 c.set_workspace_columns(columns);
                 c.set_workspace_grid_width(width);
                 let rows: Vec<Vec<Option<String>>> = (1..=8)
@@ -352,12 +382,49 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
         //   palette-light-filtered, shortcuts, shortcuts-filtered,
         //   shortcuts-empty, shortcuts-light.
         _ if name.starts_with("palette") || name.starts_with("shortcuts") => command_overlay(name),
-        "connections" | "connections-light" => {
+        // `connections-fresh` is the list before any query was run: the side
+        // panel is the welcome brand instead of the recent queries.
+        "connections" | "connections-light" | "connections-fresh" => {
             let c = AppWindow::new().expect("AppWindow");
             if name == "connections-light" {
                 c.global::<Theme>().set_dark(false);
             }
             c.set_app_version("0.21.0".into());
+            if name != "connections-fresh" {
+                let recent = |id: &str, summary: &str, detail: &str| RecentItem {
+                    id: id.into(),
+                    summary: summary.into(),
+                    detail: detail.into(),
+                };
+                c.global::<ConnectionsState>()
+                    .set_recent(slint::ModelRc::new(slint::VecModel::from(vec![
+                        recent(
+                            "h1",
+                            "SELECT c.id, c.name, SUM(o.total) AS revenue FROM customers c JOIN orders o ON o.customer_id = c.id",
+                            "Production Postgres \u{b7} 5m ago",
+                        ),
+                        recent(
+                            "h2",
+                            "-- Top customers by revenue",
+                            "Production Postgres \u{b7} 42m ago",
+                        ),
+                        recent(
+                            "h3",
+                            "UPDATE products SET price = price * 1.05 WHERE category = 'tea'",
+                            "Local MySQL \u{b7} 3h ago",
+                        ),
+                        recent(
+                            "h4",
+                            "SELECT * FROM events ORDER BY created_at DESC LIMIT 100",
+                            "Analytics SQLite \u{b7} 2d ago",
+                        ),
+                        recent(
+                            "h5",
+                            "EXPLAIN ANALYZE SELECT * FROM orders WHERE status = 'paid'",
+                            "A connection with a very long name that must be elided \u{b7} 2026-12-01 09:14:22",
+                        ),
+                    ])));
+            }
             let item = |id: &str,
                         n: &str,
                         host: &str,
@@ -993,7 +1060,11 @@ fn inspector(name: &str) -> Box<dyn std::any::Any> {
         .map(|x| x.to_string())
         .collect();
     let widths = vec![80.0f32, 140.0, 240.0, 120.0, 200.0];
-    let (columns, width) = dbhive_slint::grid_model::layout_columns(&cols, &widths);
+    let (columns, width) = {
+        // Typed as numbers by the driver in the real app.
+        let numeric: Vec<bool> = cols.iter().map(|c| c == "id" || c == "revenue").collect();
+        dbhive_slint::grid_model::layout_columns_aligned(&cols, &widths, &numeric)
+    };
     let data: Vec<Vec<Option<String>>> = (26..=50)
         .map(|i| {
             vec![

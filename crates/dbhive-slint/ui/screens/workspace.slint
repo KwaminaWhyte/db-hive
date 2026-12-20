@@ -96,42 +96,15 @@ export component WorkspaceScreen inherits VerticalLayout {
 
     spacing: 0;
 
+    // The tools for this connection. Its name and the way back are in the
+    // window's top bar.
     Rectangle {
-        height: 48px;
+        height: 40px;
         background: Theme.sidebar;
         HorizontalLayout {
             padding-left: 10px;
             padding-right: 14px;
             spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "Connections";
-                    has-icon: true;
-                    icon: Icons.chevron-left;
-                    variant: ButtonVariant.ghost;
-                    clicked => { root.back(); }
-                }
-            }
-            Rectangle {
-                width: 1px;
-                background: Theme.border;
-            }
-            VerticalLayout {
-                alignment: center;
-                spacing: 1px;
-                Text {
-                    text: root.connection-name;
-                    color: Theme.foreground;
-                    font-size: Theme.size-body;
-                    font-weight: 700;
-                }
-                if root.location-label != "": Text {
-                    text: root.location-label;
-                    color: Theme.muted-foreground;
-                    font-size: Theme.size-small;
-                }
-            }
             Rectangle { horizontal-stretch: 1; }
             // Toolbar buttons enabled plugins registered, then the manager.
             PluginToolbarHost { }
