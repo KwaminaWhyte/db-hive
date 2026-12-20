@@ -11,6 +11,10 @@ connection, no WebView and no bundler.
 - Saved connections in folders, SSH tunnels, OS keyring for every secret,
   password prompt when none is cached, and a Connection Lost screen that can
   reconnect without losing open tabs.
+- The top bar carries the way back and the connection's name, with the
+  command search centred; the "DB Hive" label is gone.
+- Settings > Appearance sets a font for the interface, for data grids and for
+  the editor (which code shown elsewhere follows).
 - The schema sidebar shows only the open database. Switching to another is
   a right-click on it, so a stray click can no longer close your open tables.
 - The tab strip scrolls once tabs outgrow it instead of widening the window.

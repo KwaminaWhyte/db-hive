@@ -152,6 +152,8 @@ export component AppWindow inherits Window {
     min-width: 900px;
     min-height: 600px;
     background: Theme.background;
+    // Settings > Appearance > Interface font; empty is the system font.
+    default-font-family: Theme.font-ui;
 
     // Set by the controller: "DB Hive" for the first window, "DB Hive (2)"
     // and so on for windows opened later.
@@ -293,6 +295,8 @@ export component AppWindow inherits Window {
     callback settings-accent-text-changed(string);
     callback settings-font-size-changed(string);
     callback settings-font-family-changed(string);
+    callback settings-ui-font-changed(string);
+    callback settings-data-font-changed(string);
     callback settings-toggle-line-numbers;
     callback settings-toggle-minimap;
     callback settings-toggle-word-wrap;
@@ -548,28 +552,89 @@ export component AppWindow inherits Window {
         spacing: 0;
 
         // Top bar.
-        Rectangle {
+        topbar := Rectangle {
             height: 44px;
             background: Theme.sidebar;
+            // The command search sits in the middle of the bar whatever is
+            // either side of it.
+            property <length> search-width: 300px;
             HorizontalLayout {
-                padding-left: 14px;
+                padding-left: 10px;
                 padding-right: 8px;
                 spacing: 10px;
+                // In a workspace: the way back, and which connection this is.
+                // Kept to the space left of the search, eliding beyond it.
+                if root.screen == Screen.workspace: HorizontalLayout {
+                    max-width: max(0px, (topbar.width - topbar.search-width) / 2 - 26px);
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        Button {
+                            text: "Connections";
+                            has-icon: true;
+                            icon: Icons.chevron-left;
+                            variant: ButtonVariant.ghost;
+                            clicked => { root.workspace-back(); }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 0;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        Rectangle {
+                            width: 1px;
+                            background: Theme.border;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 1px;
+                        Text {
+                            text: root.workspace-connection-name;
+                            color: Theme.foreground;
+                            font-size: Theme.size-body;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        if root.workspace-location-label != "": Text {
+                            text: root.workspace-location-label;
+                            color: Theme.muted-foreground;
+                            font-size: Theme.size-small;
+                            overflow: elide;
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
                     alignment: center;
-                    Text {
-                        text: "DB Hive";
-                        color: Theme.foreground;
-                        font-size: Theme.size-body;
-                        font-weight: 700;
+                    Button {
+                        has-icon: true;
+                        icon: Theme.dark ? Icons.sun : Icons.moon;
+                        variant: ButtonVariant.ghost;
+                        clicked => { root.toggle-theme(); }
                     }
                 }
                 VerticalLayout {
                     alignment: center;
+                    Button {
+                        has-icon: true;
+                        icon: Icons.settings;
+                        variant: ButtonVariant.ghost;
+                        clicked => { root.open-settings(); }
+                    }
+                }
+            }
+            VerticalLayout {
+                x: (topbar.width - topbar.search-width) / 2;
+                width: topbar.search-width;
+                alignment: center;
                     // Reads as a search field, because that is what it
                     // becomes once opened.
                     TouchArea {
-                        width: 300px;
+                        width: parent.width;
                         height: 28px;
                         mouse-cursor: pointer;
                         clicked => { root.open-palette(); }
@@ -603,26 +668,6 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                Rectangle { horizontal-stretch: 1; }
-                VerticalLayout {
-                    alignment: center;
-                    Button {
-                        has-icon: true;
-                        icon: Theme.dark ? Icons.sun : Icons.moon;
-                        variant: ButtonVariant.ghost;
-                        clicked => { root.toggle-theme(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Button {
-                        has-icon: true;
-                        icon: Icons.settings;
-                        variant: ButtonVariant.ghost;
-                        clicked => { root.open-settings(); }
-                    }
-                }
-            }
             Divider { y: parent.height - 1px; }
         }
 
@@ -832,6 +877,8 @@ export component AppWindow inherits Window {
                     accent-text-changed(t) => { root.settings-accent-text-changed(t); }
                     font-size-changed(t) => { root.settings-font-size-changed(t); }
                     font-family-changed(t) => { root.settings-font-family-changed(t); }
+                    ui-font-changed(t) => { root.settings-ui-font-changed(t); }
+                    data-font-changed(t) => { root.settings-data-font-changed(t); }
                     toggle-line-numbers => { root.settings-toggle-line-numbers(); }
                     toggle-minimap => { root.settings-toggle-minimap(); }
                     toggle-word-wrap => { root.settings-toggle-word-wrap(); }

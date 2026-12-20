@@ -571,6 +571,10 @@ pub(super) fn wire(window: &AppWindow, ctx: &Rc<Ctx>) {
         .set_accent_text(&t));
     edit_cb!(window, ctx, on_settings_font_family_changed, |e, t| e
         .edit(|s| { s.theme.editor_font_family = t.to_string() }));
+    edit_cb!(window, ctx, on_settings_ui_font_changed, |e, t| e
+        .edit(|s| { s.theme.ui_font_family = t.to_string() }));
+    edit_cb!(window, ctx, on_settings_data_font_changed, |e, t| e
+        .edit(|s| { s.theme.data_font_family = t.to_string() }));
     edit_cb!(window, ctx, on_settings_toggle_line_numbers, |e| e.edit(
         |s| { s.theme.editor_line_numbers = !s.theme.editor_line_numbers }
     ));

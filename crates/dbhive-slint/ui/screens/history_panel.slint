@@ -755,7 +755,7 @@ component TemplateForm inherits VerticalLayout {
                     text: "{{" + p.name + "}}";
                     color: Theme.foreground;
                     font-size: Theme.size-mono;
-                    font-family: "Menlo";
+                    font-family: Theme.font-code;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -869,7 +869,7 @@ component TemplateRunForm inherits VerticalLayout {
                         text: HistoryState.run-preview;
                         color: Theme.foreground;
                         font-size: Theme.size-mono;
-                        font-family: "Menlo";
+                        font-family: Theme.font-code;
                         wrap: word-wrap;
                     }
                 }

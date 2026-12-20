@@ -1109,7 +1109,7 @@ export component DetailRow inherits Rectangle {
                     text: root.title;
                     color: Theme.foreground;
                     font-size: root.mono-title ? Theme.size-mono : Theme.size-label;
-                    font-family: root.mono-title ? "Menlo" : "";
+                    font-family: root.mono-title ? Theme.font-code : "";
                     font-weight: root.selected ? 600 : 400;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -1566,7 +1566,7 @@ export component CodeBlock inherits Rectangle {
             text: root.text;
             color: root.tone == Tone.danger ? Theme.destructive : Theme.foreground;
             font-size: Theme.size-mono;
-            font-family: "Menlo";
+            font-family: Theme.font-code;
             wrap: word-wrap;
             overflow: elide;
             height: min(self.preferred-height, root.max-lines * Theme.size-mono * 1.45);
@@ -1626,7 +1626,7 @@ export component FactRow inherits HorizontalLayout {
         text: root.value;
         color: Theme.foreground;
         font-size: root.mono ? Theme.size-mono : Theme.size-label;
-        font-family: root.mono ? "Menlo" : "";
+        font-family: root.mono ? Theme.font-code : "";
         wrap: word-wrap;
     }
 }
@@ -2041,7 +2041,7 @@ export component ResultViewText inherits Rectangle {
     in property <[ResultViewLine]> lines;
     // Longest line in characters, for the sideways scroll.
     in property <int> max-columns;
-    in property <string> mono-family: "Menlo";
+    in property <string> mono-family: Theme.font-code;
     in property <length> mono-size: Theme.size-mono;
     in property <string> label: "Results as text";
 
@@ -2173,7 +2173,7 @@ export component ResultViewError inherits Rectangle {
         Text {
             text: root.detail;
             color: Theme.foreground;
-            font-family: "Menlo";
+            font-family: Theme.font-code;
             font-size: Theme.size-mono;
             wrap: word-wrap;
         }
@@ -2973,7 +2973,7 @@ export component AiTurnCard inherits Rectangle {
             text: root.body;
             color: root.failed ? Theme.destructive : root.user ? Theme.muted-foreground : Theme.foreground;
             font-size: root.user ? Theme.size-mono : Theme.size-label;
-            font-family: root.user ? "Menlo" : "";
+            font-family: root.user ? Theme.font-code : "";
             wrap: word-wrap;
         }
 
@@ -3041,7 +3041,7 @@ export component AiScrollText inherits Rectangle {
                 text: root.text;
                 color: Theme.foreground;
                 font-size: Theme.size-mono;
-                font-family: "Menlo";
+                font-family: Theme.font-code;
                 wrap: word-wrap;
             }
         }
@@ -3249,7 +3249,7 @@ export component TreeCodeView inherits Rectangle {
                 text: root.text;
                 color: Theme.foreground;
                 font-size: Theme.size-mono;
-                font-family: "Menlo";
+                font-family: Theme.font-code;
                 wrap: word-wrap;
             }
         }

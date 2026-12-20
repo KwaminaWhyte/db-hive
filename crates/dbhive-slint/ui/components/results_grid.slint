@@ -254,6 +254,7 @@ export component ResultsGrid inherits Rectangle {
                             color: cell.is-null || cell.placeholder || row.deleted ? Theme.dim-foreground : Theme.foreground;
                             font-italic: cell.is-null || cell.placeholder;
                             font-size: Theme.size-body;
+                            font-family: Theme.font-data;
                             vertical-alignment: center;
                             horizontal-alignment: root.columns[c].numeric && !cell.is-null ? right : left;
                             overflow: elide;

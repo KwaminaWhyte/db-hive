@@ -102,6 +102,13 @@ diagram on a non-default schema.
 - The schema tree lists only the open database; the others are in its
   right-click menu ("Switch to ..."), at most 20. There is no searchable
   database picker yet, and the menu was not clicked in the real window.
+- Fonts are set per section by typing a family name; there is no list of
+  installed fonts to pick from, and a name that is not installed silently
+  falls back. Dialog titles and the native menu bar follow the system.
+- Dialog scrolling was reported as slow. `examples/modal_perf.rs` holds 108
+  to 120 frames a second on the GPU renderer with About or Settings open,
+  being scrolled, over a 5,000 row grid, in a debug build. The cause was not
+  found by measurement; it needs a hands-on check.
 - The tab strip scrolls sideways and follows the active tab. Checked in
   snapshots with 14 tabs; wheel and trackpad scrolling were not tried in the
   real window.
