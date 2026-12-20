@@ -274,9 +274,11 @@ fn run_errors(w: &AppWindow) -> Vec<String> {
         .collect()
 }
 
-/// Row `i`'s centre (see `schema_tree_controller.rs` for the arithmetic).
+/// Row `i`'s centre (see `schema_tree_controller.rs` for the arithmetic),
+/// 40px lower here: this server has several databases, so the database
+/// picker sits above the filter box.
 fn row_pos(row: usize) -> LogicalPosition {
-    LogicalPosition::new(120.0, 233.0 + 30.0 * row as f32)
+    LogicalPosition::new(120.0, 265.0 + 30.0 * row as f32)
 }
 
 fn pointer(w: &AppWindow, at: LogicalPosition, button: PointerEventButton) {
@@ -343,6 +345,15 @@ async fn scenario(w: AppWindow, pg: Rc<Cluster>, finished: Rc<Cell<bool>>) {
         "only the open database, then its schemas (system schemas hidden), the current \
          schema open with its tables and a view; the server's other databases are not rows"
     );
+    assert_eq!(
+        t.get_databases()
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>(),
+        ["app", "other", "postgres"],
+        "the picker above the tree offers the other databases, the open one first"
+    );
+    assert_eq!(t.get_database(), "app");
     let rows: Vec<_> = t.get_rows().iter().collect();
     assert_eq!(rows[0].kind, TreeRowKind::Database);
     assert!(rows[0].active, "the connected database is marked");

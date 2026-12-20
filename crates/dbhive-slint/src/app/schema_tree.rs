@@ -185,6 +185,24 @@ impl Ctx {
         };
         schema_tree_view::apply(&w, &view, can_create);
         w.global::<TreeState>().set_routines_supported(routines);
+        // The database picker, for connections that can switch.
+        let (database, choices) = {
+            let s = self.session.borrow();
+            let choices = if s.tree.caps.switch_database {
+                s.tree.model.database_choices()
+            } else {
+                Vec::new()
+            };
+            (s.tree.model.active_database().to_string(), choices)
+        };
+        let t = w.global::<TreeState>();
+        t.set_database(database.into());
+        t.set_databases(slint::ModelRc::new(slint::VecModel::from(
+            choices
+                .into_iter()
+                .map(slint::SharedString::from)
+                .collect::<Vec<_>>(),
+        )));
     }
 
     // -- Loading a schema -----------------------------------------------------------
@@ -720,6 +738,25 @@ impl Ctx {
     }
 
     // -- Switching database -----------------------------------------------------------------------
+
+    /// The sidebar's database picker: entry 0 is the open database.
+    fn tree_database_picked(self: &Rc<Self>, index: i32) {
+        let picked = usize::try_from(index)
+            .ok()
+            .filter(|i| *i > 0)
+            .and_then(|i| {
+                self.session
+                    .borrow()
+                    .tree
+                    .model
+                    .database_choices()
+                    .get(i)
+                    .cloned()
+            });
+        if let Some(db) = picked {
+            self.tree_switch_database(db);
+        }
+    }
 
     fn tree_switch_database(self: &Rc<Self>, db: String) {
         let (connection_id, allowed, busy, dirty) = {
@@ -1565,6 +1602,7 @@ pub(super) fn wire(window: &AppWindow, ctx: &Rc<Ctx>) {
     on!(on_retry, |ctx| ctx.tree_retry());
     on!(on_create_table, |ctx| ctx.tree_create_table_here());
     on!(on_menu_chosen, |ctx, i| ctx.tree_menu_chosen(i));
+    on!(on_database_picked, |ctx, i| ctx.tree_database_picked(i));
     on!(on_menu_dismissed, |ctx| ctx.tree_menu_dismissed());
     on!(on_drop_typed_edited, |ctx, t| ctx.tree_drop_typed(&t));
     on!(on_drop_cascade_toggled, |ctx| ctx

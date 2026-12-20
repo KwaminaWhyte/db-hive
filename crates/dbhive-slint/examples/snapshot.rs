@@ -53,6 +53,51 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             c.set_workspace_connection_name("Production Postgres".into());
             c.set_workspace_location_label("app · public".into());
 
+            // The schema sidebar, as a connected Postgres fills it: the open
+            // database with its schemas, and the picker for the others.
+            if !["-empty", "-loading", "-error"]
+                .iter()
+                .any(|v| name.contains(v))
+            {
+                use dbhive_core::models::TableInfo;
+                use dbhive_core::service_schema::Overview;
+                let mut tree = dbhive_ui_model::schema_tree::SchemaTree::new();
+                tree.apply_overview(
+                    &Overview {
+                        databases: vec!["analytics".into(), "app".into(), "postgres".into()],
+                        database: "app".into(),
+                        schemas: vec!["public".into(), "billing".into(), "audit".into()],
+                    },
+                    "public",
+                );
+                let table = |n: &str, kind: &str, rows: Option<u64>| TableInfo {
+                    name: n.into(),
+                    schema: "public".into(),
+                    row_count: rows,
+                    table_type: kind.into(),
+                };
+                tree.set_tables(
+                    "public",
+                    Ok(vec![
+                        table("customers", "BASE TABLE", Some(1240)),
+                        table("orders", "BASE TABLE", Some(18_532)),
+                        table("order_items", "BASE TABLE", Some(64_210)),
+                        table("products", "BASE TABLE", Some(312)),
+                        table("refunds", "BASE TABLE", Some(87)),
+                        table("order_totals", "VIEW", None),
+                    ]),
+                );
+                dbhive_slint::schema_tree_view::apply(&c, &tree.view(), true);
+                let t = c.global::<TreeState>();
+                t.set_database("app".into());
+                t.set_databases(slint::ModelRc::new(slint::VecModel::from(
+                    tree.database_choices()
+                        .into_iter()
+                        .map(slint::SharedString::from)
+                        .collect::<Vec<_>>(),
+                )));
+            }
+
             let mut names = vec!["customers", "orders", "order_items", "products", "refunds"];
             if name == "workspace-long" {
                 names.push("a_table_with_a_very_long_name_that_must_be_elided_not_overflow_0001");

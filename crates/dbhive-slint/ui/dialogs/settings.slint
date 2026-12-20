@@ -59,6 +59,12 @@ export struct SettingsData {
     font-family: string,
     ui-font: string,
     data-font: string,
+    // What each font picker shows: the family, or its default's name.
+    ui-font-label: string,
+    data-font-label: string,
+    editor-font-label: string,
+    // "Default" first, then the installed families.
+    font-options: [string],
     line-numbers: bool,
     minimap: bool,
     word-wrap: bool,
@@ -359,22 +365,22 @@ export component SettingsDialog inherits Rectangle {
                                 VerticalLayout {
                                     SettingRow {
                                         title: "Interface font";
-                                        description: "Menus, labels and buttons. Leave empty for the system font.";
-                                        TextField {
+                                        description: "Menus, labels and buttons.";
+                                        Dropdown {
                                             width: 250px;
-                                            text: root.data.ui-font;
-                                            placeholder: "System font";
-                                            edited(t) => { root.ui-font-changed(t); }
+                                            value: root.data.ui-font-label;
+                                            options: root.data.font-options;
+                                            selected(i) => { root.ui-font-changed(i == 0 ? "" : root.data.font-options[i]); }
                                         }
                                     }
                                     SettingRow {
                                         title: "Data grid font";
-                                        description: "Cells in result and table grids. Leave empty to use the interface font.";
-                                        TextField {
+                                        description: "Cells in result and table grids.";
+                                        Dropdown {
                                             width: 250px;
-                                            text: root.data.data-font;
-                                            placeholder: "Interface font";
-                                            edited(t) => { root.data-font-changed(t); }
+                                            value: root.data.data-font-label;
+                                            options: root.data.font-options;
+                                            selected(i) => { root.data-font-changed(i == 0 ? "" : root.data.font-options[i]); }
                                         }
                                     }
                                     SettingRow {
@@ -389,12 +395,12 @@ export component SettingsDialog inherits Rectangle {
                                     }
                                     SettingRow {
                                         title: "Editor font family";
-                                        description: "Also used for SQL and type names elsewhere. A missing or proportional font falls back to the platform's monospace one.";
-                                        TextField {
+                                        description: "Also used for SQL and type names elsewhere. A proportional font falls back to the platform's monospace one.";
+                                        Dropdown {
                                             width: 250px;
-                                            text: root.data.font-family;
-                                            placeholder: "Monaco, monospace";
-                                            edited(t) => { root.font-family-changed(t); }
+                                            value: root.data.editor-font-label;
+                                            options: root.data.font-options;
+                                            selected(i) => { root.font-family-changed(i == 0 ? "" : root.data.font-options[i]); }
                                         }
                                     }
                                     SettingRow {

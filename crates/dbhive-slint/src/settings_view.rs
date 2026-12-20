@@ -61,6 +61,24 @@ fn strings(items: Vec<&str>) -> ModelRc<SharedString> {
     ))
 }
 
+/// What a font picker shows for a setting: its first real family, or the
+/// name of what it falls back to.
+fn font_label(setting: &str, default: &str) -> SharedString {
+    let family = dbhive_ui_model::editor_prefs::family_name(setting);
+    if family.is_empty() {
+        default.into()
+    } else {
+        family.into()
+    }
+}
+
+/// "Default", then every installed family (none while they still load).
+fn font_options() -> ModelRc<SharedString> {
+    let mut options: Vec<SharedString> = vec!["Default".into()];
+    options.extend(crate::font_list::families().iter().map(SharedString::from));
+    ModelRc::new(VecModel::from(options))
+}
+
 /// Project the editor into the dialog's data.
 pub fn data(ed: &SettingsEditor, view: &View) -> SettingsData {
     let d = ed.draft();
@@ -136,6 +154,10 @@ pub fn data(ed: &SettingsEditor, view: &View) -> SettingsData {
         font_family: d.theme.editor_font_family.as_str().into(),
         ui_font: d.theme.ui_font_family.as_str().into(),
         data_font: d.theme.data_font_family.as_str().into(),
+        ui_font_label: font_label(&d.theme.ui_font_family, "System font"),
+        data_font_label: font_label(&d.theme.data_font_family, "Interface font"),
+        editor_font_label: font_label(&d.theme.editor_font_family, "Platform monospace"),
+        font_options: font_options(),
         line_numbers: d.theme.editor_line_numbers,
         minimap: d.theme.editor_minimap,
         word_wrap: d.theme.editor_word_wrap,

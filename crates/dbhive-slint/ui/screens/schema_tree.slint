@@ -7,7 +7,7 @@
 // file draws the rows and reports intents through `TreeState`.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Tone, ButtonVariant, Button, TextField, Divider, VDivider, Banner, EmptyState, Icon, Popover, CheckBox, CodeBlock, ListRow, SectionLabel, TreeNode, TreeRowKind, TreeRowView, TreeCodeView, CtxItem, CtxMenu } from "../kit/kit.slint";
+import { Theme, Icons, Tone, ButtonVariant, Button, TextField, Divider, VDivider, Banner, EmptyState, Icon, Popover, CheckBox, CodeBlock, ListRow, SectionLabel, TreeNode, TreeRowKind, TreeRowView, TreeCodeView, CtxItem, CtxMenu, Dropdown } from "../kit/kit.slint";
 
 export enum TreeStatus { populated, empty, no-matches, loading, error }
 
@@ -114,6 +114,12 @@ export global TreeState {
     // The editor's caret as a byte offset, -1 before it has been placed.
     in-out property <int> editor-caret: -1;
 
+    // The database picker: the open database, then the others it can switch
+    // to. Empty when the connection has only one or cannot switch.
+    in property <[string]> databases;
+    in property <string> database;
+    callback database-picked(int);
+
     callback clicked(int);
     callback double-clicked(int);
     callback toggled(int);
@@ -206,6 +212,16 @@ export component SchemaTreePanel inherits Rectangle {
                 accessible-label: "New table";
                 clicked => { TreeState.create-table(); }
             }
+        }
+
+        // Which database the tree shows. Picking another switches to it, a
+        // deliberate two-step act, unlike a tree row that switched on a click.
+        if TreeState.databases.length > 1: Dropdown {
+            value: TreeState.database;
+            options: TreeState.databases;
+            accessible-role: combobox;
+            accessible-label: "Database";
+            selected(i) => { TreeState.database-picked(i); }
         }
 
         TextField {

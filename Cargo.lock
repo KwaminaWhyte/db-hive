@@ -1806,6 +1806,7 @@ dependencies = [
  "chrono",
  "dbhive-core",
  "dbhive-ui-model",
+ "fontique",
  "i-slint-backend-testing",
  "rfd",
  "rusqlite",

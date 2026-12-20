@@ -99,12 +99,14 @@ diagram on a non-default schema.
 - Number columns are right-aligned by the type of the values the driver
   returned (first 200 rows). A NUMERIC too large for a float arrives as text
   and makes its column left-aligned.
-- The schema tree lists only the open database; the others are in its
-  right-click menu ("Switch to ..."), at most 20. There is no searchable
-  database picker yet, and the menu was not clicked in the real window.
-- Fonts are set per section by typing a family name; there is no list of
-  installed fonts to pick from, and a name that is not installed silently
-  falls back. Dialog titles and the native menu bar follow the system.
+- The schema tree lists only the open database; the others are in the picker
+  above the tree and in the database's right-click menu (at most 20 there).
+  The picker is a plain menu with no search, and it was rendered, not clicked
+  in the real window.
+- Fonts are picked per section from the installed families (read once on a
+  worker thread at launch). The editor's list is not limited to monospace
+  fonts; a proportional pick falls back. The native menu bar follows the
+  system. The pickers were rendered, not clicked in the real window.
 - Dialog scrolling was reported as slow. `examples/modal_perf.rs` holds 108
   to 120 frames a second on the GPU renderer with About or Settings open,
   being scrolled, over a 5,000 row grid, in a debug build. The cause was not

@@ -1,296 +1,275 @@
 # DB Hive
 
-> A modern, cross-platform database client. Native Rust, no WebView.
+> A database client that is one native Rust binary. No WebView, no Node, no bundler.
 
-![Version](https://img.shields.io/badge/version-0.21.0--beta-blue)
+![Version](https://img.shields.io/badge/version-0.21.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 
-## Overview
+![The SQL editor with results](docs/screenshots/query-editor.png)
 
-DB Hive is a professional database client designed to compete with tools like Beekeeper Studio and DbGate. Built with security, performance, and developer experience in mind: fast, native, and lightweight.
+DB Hive connects to PostgreSQL, MySQL, SQLite, MongoDB, Redis, SQL Server and
+Turso from a single window. It is built with [Slint](https://slint.dev/) on a
+UI-independent Rust core, idles at 111 to 130 MB of memory, and keeps every
+password in the operating system's keyring.
 
-## Features
+## Contents
 
-### ✅ Implemented
+- [Screenshots](#screenshots)
+- [What it does](#what-it-does)
+- [Supported databases](#supported-databases)
+- [Install and run](#install-and-run)
+- [Using it](#using-it)
+- [Keyboard](#keyboard)
+- [How it is built](#how-it-is-built)
+- [Development](#development)
+- [Security](#security)
+- [Known limits](#known-limits)
+- [Troubleshooting](#troubleshooting)
 
-- **Multi-Database Support**
-  - PostgreSQL with full metadata support
-  - Supabase (PostgreSQL-compatible, TLS by default)
-  - Neon (PostgreSQL-compatible serverless, TLS required)
-  - MySQL / MariaDB with connection handling
-  - SQLite with local database management
+## Screenshots
 
-- **Connection Management**
-  - Save and manage multiple connection profiles with folder organisation
-  - Test connections before saving
-  - Password persistence in the OS keyring
-  - SSH tunnelling with password and private key (OpenSSH/PEM) authentication
+| | |
+|---|---|
+| ![Saved connections with recent queries](docs/screenshots/connections.png) Saved connections, with the queries you ran last | ![Table data in the light theme](docs/screenshots/table-data-light.png) Table data, light theme |
+| ![ER diagram](docs/screenshots/er-diagram.png) ER diagram with a selected table | ![Command palette](docs/screenshots/command-palette.png) Command palette |
+| ![Settings, appearance](docs/screenshots/settings-appearance.png) Appearance: theme, accent and fonts per section | |
 
-- **SQL Editor**
-  - SQL editor with syntax highlighting and autocomplete
-  - Execute single or multiple SQL statements (Ctrl+Enter)
-  - Multi-statement support with result tabs per statement
-  - Query history with automatic saving and search
-  - Snippet management for reusable queries
+The screenshots are rendered from the app's own screens with sample data by
+`crates/dbhive-slint/examples/snapshot.rs`, so they can be regenerated after a
+UI change (see [Development](#development)).
 
-- **Schema Browser**
-  - Browse databases, schemas, and tables
-  - View table structure: columns, types, indexes, foreign keys
-  - Switch databases from an inline dropdown
-  - Table row counts in the sidebar
+## What it does
 
-- **Table Inspector & Data Editing**
-  - Live data grid with pagination and sortable columns
-  - Inline cell editing via double-click; primary keys are read-only
-  - Right-click context menu: Copy Cell, Copy Row as JSON, Edit Cell, Set to NULL, Delete Row
-  - Bulk row selection with checkboxes and floating action bar (Copy JSON, Delete, Deselect All)
-  - Pending Changes Panel: Beekeeper Studio-inspired Visual/SQL diff view before committing
-  - Column type badges inline in headers (`#`, `T`, `B`, `{}`, `D`, `U`, `0x`, `[]`)
+**Connections**
+- Saved profiles in folders, with favourites, colour tags and environment badges.
+- SSH tunnels with a password or a private key (passphrase supported).
+- Passwords and API keys in the OS keyring, never in a file. A prompt appears
+  when none is stored.
+- A Connection Lost screen that reconnects without losing your open tabs.
+- Recent queries on the start screen: pick one to connect and open it in a tab.
+  It is never run for you.
+- Several windows over one set of connections.
 
-- **Results Viewer**
-  - Grid, JSON, and Raw view modes
-  - Sortable columns with visual indicators
-  - NULL value indicators
-  - Export results to CSV or JSON
+**SQL editor**
+- Syntax highlighting, autocomplete across schemas, word wrap and a minimap.
+- Query tabs that scroll when there are many, with a right-click menu, restored
+  per connection the next time you open it.
+- Stop a running query. Destructive statements ask before they run.
+- History, snippets in folders, and parameterised templates.
+- An AI assistant that writes SQL from a question, with your schema as context.
 
-- **Import / Export**
-  - SQL dump import with cancellable, progress-aware dialog
-  - Handles large `mysqldump` files including multi-row INSERT batches and BLOB-heavy rows
-  - Automatic splitting of INSERT statements that exceed server `max_allowed_packet`
-  - Continue-on-error mode; skips unsplittable oversized rows gracefully
-  - Full error log written next to the source file; open directly from the dialog
-  - SQL export with configurable options (DROP, CREATE, INSERT, table filter)
-  - CSV and JSON export for query results
+**Results**
+- A grid for up to 50,000 rows with filter, sort, cell selection and copy.
+  Number columns are right-aligned.
+- Table, JSON and Text views, plus an EXPLAIN plan tree.
+- Bar, Line, Area and Scatter charts from any result.
+- Export to CSV or JSON.
 
-- **ER Diagram Generator**
-  - Interactive entity-relationship diagram with automatic dagre layout
-  - Foreign key relationship mapping (PostgreSQL, MySQL, SQLite)
-  - Junction table detection with smart colour coding
-  - Zoom (0.05×–1.5×), pan, drag, and minimap controls
-  - SVG export
+**Tables and schema**
+- A schema tree of the open database: schemas, tables, views and routines, with
+  row counts. Other databases are in the picker above it, so a stray click
+  cannot switch database and close your tables.
+- Table inspector with structure, indexes and relations. Deep pages use keyset
+  paging, so page 5,000 is as fast as page 1.
+- Inline row editing. Changes are collected, reviewed as SQL, and committed in
+  one transaction.
+- Create and edit tables in a dialog, Create Database, and Drop Table behind a
+  typed confirmation.
+- Run stored procedures and functions with typed arguments.
 
-- **Command Palette**
-  - VS Code / Raycast-style palette via `Cmd+K` / `Ctrl+K`
-  - Grouped commands: Navigation, Theme, Window, Actions
-  - Fuzzy search with keyboard navigation and shortcut hints
+**Design and data tools**
+- ER diagram with automatic layout, relationship highlighting and SVG export.
+- Schema designer and a visual query builder.
+- Import CSV, TSV, TXT, XLSX and XLS through a wizard; run `.sql` files.
+- SQL dump export, and backup and restore through `pg_dump`, `mysqldump`,
+  `psql` and `mysql`.
+- Migrations with a status view.
+- Activity monitor for server sessions and the app's own query log.
+- A Redis key browser: scan by pattern, filter by type, read each type, switch
+  logical database.
 
-- **UI / UX**
-  - Dark / Light / System theme
-  - Collapsible sidebar (`Cmd+B` / `Ctrl+B`)
-  - Resizable panels, loading skeletons, and error boundaries
-  - Toast notifications (Sonner)
-  - Browser text selection disabled app-wide (inputs and editors remain selectable)
-  - In-app update banner with download progress and restart button
+**The app itself**
+- Command palette (`Cmd/Ctrl+K`) with every action, and shortcuts you can rebind.
+- Light, dark and system themes, a custom accent colour, and a font for the
+  interface, the data grids and the editor.
+- Plugins: sandboxed JavaScript that declares its UI as data, rendered natively.
+- Update checks that tell you when a newer release exists.
 
-- **Settings**
-  - General, Appearance, Query Execution, Keyboard Shortcuts sections
-  - Persistent JSON storage in the platform app-data directory
-  - Query timeout, max rows, auto-commit, theme mode
+## Supported databases
 
-### 🚧 Planned
+| Database | Status |
+|---|---|
+| PostgreSQL (and Supabase, Neon) | Exercised against a live server by the test suite |
+| MySQL / MariaDB | Exercised against a live server by the test suite |
+| SQLite | Every screen is covered by controller tests on real files |
+| Redis | Key browser tested against a live server |
+| SQL Server | Implemented, not yet run against a server |
+| MongoDB | Implemented, not yet run against a server |
+| Turso | Implemented, not yet run against a server |
 
-- MongoDB support
-- SQL Server support
-- Advanced SQL autocomplete (schema-aware)
-- Query plan visualiser
-- Plugin system
+## Install and run
 
-## Technology Stack
-
-### Frontend
-
-- Slint 1.18 with the FemtoVG GPU renderer
-- A custom honey-themed component kit (`crates/dbhive-slint/ui/kit`)
-- A hand-built virtualised results grid over Slint `ListView`
-- A syntax-highlighting SQL editor drawn under a `TextInput`
-
-### Backend
-
-- Rust with Tokio async runtime
-- tokio-postgres for PostgreSQL
-- mysql_async for MySQL / MariaDB
-- rusqlite for SQLite
-- the app-plugin-store for persistence
-- the app-plugin-opener for opening files and URLs
-- serde for serialisation
-
-## Getting Started
-
-### Prerequisites
-
-- **Rust** 1.75+
-- **Git**
-
-No Node, no npm, no bundler. The UI is Rust.
-
-### Installation
+You need a current stable [Rust toolchain](https://rustup.rs/). There is
+nothing else to install.
 
 ```bash
 git clone https://github.com/KwaminaWhyte/db-hive.git
 cd db-hive
-
-cargo run -p dbhive-slint          # debug
 cargo run --release -p dbhive-slint
 ```
 
-### Building for Production
+To build a binary or an app bundle:
 
 ```bash
-cargo build --release -p dbhive-slint   # target/release/dbhive
-
-# macOS: assemble and sign DB Hive.app
-./packaging/build-macos-app.sh
-./packaging/build-macos-app.sh --sign "Developer ID Application: ..."
+cargo build --release -p dbhive-slint     # the binary: target/release/dbhive
+./packaging/build-macos-app.sh            # macOS: assembles and signs "DB Hive.app"
 ```
 
-Code signing is not only about distribution. Connection passwords live in
-the OS keychain, and macOS grants keychain items to a stable code identity;
-an unsigned binary gets a new identity on every rebuild and cannot read back
-what it saved. The script ad-hoc signs by default so that works locally.
-#   Windows → .msi / .exe
-```
+The release profile uses fat LTO, so the first release build takes several
+minutes. `cargo run -p dbhive-slint` (debug) starts much sooner and is fine
+for trying it out.
 
-See [Code Signing Guide](docs/code-signing.md) for signing binaries on all platforms.
+Your connections, history and snippets live in the platform's application
+data folder (`~/Library/Application Support/com.kwamina.db-hive/` on macOS).
 
-## Usage
+## Using it
 
-### Connecting to a Database
+1. **Add a connection.** Press **New**, choose the driver, fill in host and
+   credentials or paste a connection string, and press **Test connection**.
+2. **Open it.** Click the connection. Its workspace opens on an empty query
+   tab with the schema tree on the left.
+3. **Run SQL.** Type a statement and press `Cmd/Ctrl+Enter`. Switch between
+   Table, JSON, Text, Chart and Plan above the results.
+4. **Browse a table.** Double-click it in the tree. Use **Filters**, click a
+   header to sort, and double-click a cell to edit it. Review and commit your
+   edits when you are ready.
+5. **Switch database.** Use the picker at the top of the schema sidebar.
+6. **Go back.** **Connections** in the top bar returns to the list. The
+   connection stays open, and clicking it again returns to its workspace.
 
-1. Click **"New Connection"** on the welcome screen
-2. Select the driver (PostgreSQL, MySQL, SQLite)
-3. Fill in host, port, database, username, and password
-4. Optionally configure an SSH tunnel
-5. Click **"Test Connection"** then **"Save"**
+More detail is in [docs/user-guide.md](docs/user-guide.md).
 
-### Writing and Executing Queries
+## Keyboard
 
-1. Click a saved connection to open it
-2. Write SQL in the editor
-3. Press **Ctrl+Enter** (or **Cmd+Enter**) to execute
-4. View results in Grid / JSON / Raw tabs
+| Action | Shortcut |
+|---|---|
+| Command palette | `Cmd/Ctrl+K` |
+| Run query | `Cmd/Ctrl+Enter` |
+| Move between tabs (tab bar focused) | `Left` / `Right`, `Home` / `End` |
+| Close the focused tab | `Delete` |
+| Context menu on the focused tab or tree row | Menu key or `Shift+F10` |
 
-### Browsing and Editing Data
+Every command and its current shortcut is listed in the command palette and
+under Settings > Keyboard Shortcuts, where each one can be rebound.
 
-1. After connecting, the Schema Explorer appears on the left
-2. Click a table to open the Table Inspector
-3. Use the **Data** tab to view, sort, filter, and edit rows
-4. Double-click a cell to edit; right-click for more options
-5. Changes queue in the Pending Changes Panel; click **Commit All** to apply
-
-### Importing a SQL Dump
-
-1. From the toolbar or File menu, choose **Import SQL**
-2. Select your `.sql` file
-3. Choose options (continue-on-error, transaction mode)
-4. Click **Import**; the dialog locks during the operation
-5. Click **Stop** at any time to cancel gracefully
-6. If any statements were skipped, click **Open error log** to see details
-
-### Exporting Data
-
-- **Query results**: CSV or JSON via the results toolbar
-- **Database dump**: File → Export SQL, configure tables and options
-
-## Project Structure
+## How it is built
 
 ```
-db-hive/
-├── crates/dbhive-core/      # drivers, DDL, services, state, storage (no UI)
-├── crates/dbhive-ui-model/  # screen logic and its unit tests (no UI types)
-├── crates/dbhive-slint/     # the app: ui/*.slint and the controllers
-│   ├── ui/kit/              # the only components a screen may use
-│   ├── ui/screens/          # one file per screen or panel
-│   ├── src/                 # controllers, one per window
-│   └── tests/               # controller tests against real SQLite files
-├── packaging/               # macOS .app assembly and signing
-└── docs/                    # UI rules, plans and the migration record
+crates/dbhive-core      drivers, DDL, SSH, credentials, migrations, AI, plugins,
+                        AppState, storage and the service layer. No UI types.
+crates/dbhive-ui-model  view logic with no toolkit: SQL builders, validation,
+                        layout, formatting, panel state machines. Unit tested.
+crates/dbhive-slint     the app: .slint screens built from one kit, and one
+                        controller per window over a shared AppState.
 ```
+
+- **One process.** Database work runs on a shared Tokio runtime and never on
+  the UI thread; results are routed back to the window that asked.
+- **Logic outside the UI.** A screen draws state and reports intents. Anything
+  worth testing lives in `dbhive-ui-model` or `dbhive-core`.
+- **One design system.** Colours, radii and type sizes are generated from
+  `tokens.rs`; screens are built only from `ui/kit/kit.slint`.
+- **Safe SQL.** Every identifier goes through the driver's quoting and every
+  literal through its escaping. A regression test builds a table named
+  `t"; DROP TABLE users; --` in four dialects.
 
 ## Development
 
 ```bash
-cargo run -p dbhive-slint   # run it
+cargo fmt --all --check
 cargo check --workspace
+cargo clippy --workspace
 cargo test --workspace -- --skip credentials::tests
-cargo fmt
+scripts/check-ui-tokens.sh
 ```
 
-Three `credentials::tests::*` failures are expected on macOS: they exercise
-the real OS keyring, which the system denies to an unsigned test binary.
+The three `credentials::tests` exercise the real OS keyring, which macOS
+denies to an unsigned test binary, so they are skipped as in CI.
 
-Development aids, all unset in normal use:
+Controller tests drive real windows against real SQLite files. The live
+PostgreSQL and MySQL tests start scratch databases when the server binaries
+are installed.
+
+Render a screen without a display, then look at it:
 
 ```bash
-DBHIVE_PLUGIN_SOURCES=/path/to/plugins   # extra folders searched for bundled plugins
-DBHIVE_DATA_DIR=/tmp/dbhive-profile      # use a scratch profile instead of your own
+cargo run -q -p dbhive-slint --example snapshot -- workspace-query /tmp/q.ppm 1280 800 2
+sips -s format png /tmp/q.ppm --out /tmp/q.png      # macOS
 ```
 
-## Architecture
+Other aids:
 
-### Single process
+- `cargo run -p dbhive-slint --example smoke -- "<connection name>"` runs the
+  core paths end to end without a UI.
+- `cargo run --release -p dbhive-slint --example modal_perf -- about scroll`
+  with `SLINT_DEBUG_PERFORMANCE=refresh_full_speed,console` reports frame rate
+  with a dialog open.
+- `scripts/window-shot.sh <out.png>` captures the real GPU window.
 
-```
-crates/dbhive-core    drivers, DDL, SSH, credentials, migrations, AI,
-                      AppState, storage, and the service layer. No UI.
-crates/dbhive-ui-model  SQL builders, validation, layout and panel state
-                      machines. No Slint types; unit tested.
-crates/dbhive-slint   the Slint app. Screens are built from ui/kit; a
-                      controller per window drives them over one AppState.
-```
+Read [docs/ui-guidelines.md](docs/ui-guidelines.md) before changing the UI,
+and [docs/plugin-development.md](docs/plugin-development.md) to write a plugin.
+[docs/slint-migration/plan.md](docs/slint-migration/plan.md) records what is
+built, what was verified and what is still open.
 
-One process and one window server connection, with no WebView, no GPU process
-and no networking helpers. Idle memory is 111-130 MB.
+## Security
 
-The UI never blocks: database work is spawned on a shared Tokio runtime and
-the result is pushed back to the window that asked. Windows share the core
-and its connection pool but keep their own screen, tabs and toasts. See
-`docs/slint-migration/plan.md` for the architecture and what remains open.
+1. **Credentials** go to the OS keyring through the `keyring` crate. They are
+   never written to the JSON stores, a log, a toast or a view.
+2. **SQL** is built from quoted identifiers and escaped literals, never by
+   concatenating user text.
+3. **Network**: TLS for database connections and SSH tunnelling for remote hosts.
+4. **Plugins** run JavaScript on `boa_engine` in a sandbox and describe their
+   UI as data, so a plugin cannot draw arbitrary UI or reach outside its
+   declared permissions.
 
-### Security Model
+## Known limits
 
-- Credentials stored in the OS keyring (`keyring` crate), never in the
-  settings files
-- No sensitive data in frontend state
-- SQL injection prevention through parameterised queries
-- SSH tunnelling for secure remote connections
+- Update checks report a newer release and link to it; they do not install it.
+- Charts draw one series; there is no Pie chart or PNG export yet.
+- Foreign keys in the schema designer are set with dropdowns, not by dragging.
+- Switching database closes that database's open table tabs; query tabs stay.
+- MySQL commits implicitly before DDL, so a migration's rollback there covers
+  only the statements after its last DDL statement.
+
+The full list is in [docs/slint-migration/plan.md](docs/slint-migration/plan.md).
 
 ## Troubleshooting
 
-**"Connection refused"**: verify the server is running, check host/port, confirm firewall rules.
-
-**"Authentication failed"**: double-check username and password; verify the user has access to the specified database.
-
-**SQL import stuck or slow**: large files are normal; the dialog shows live progress. Click **Stop** to cancel.
-
-**"Could not open log file"**: check that the source SQL file's directory is writable.
-
-**App won't start**: check `rustc --version` (1.75+ needed) and run `cargo build -p dbhive-slint` to see the real error.
+- **"Connection failed" with a correct password.** Check the host is reachable
+  and whether the server needs TLS; for a remote host behind a bastion, set up
+  the SSH tunnel in the connection editor.
+- **Asked for a password every time.** Tick **Remember** in the prompt, and on
+  Linux make sure a keyring service (GNOME Keyring or KWallet) is running.
+- **A font you picked does not show.** The editor needs a monospace font and
+  falls back to the platform's when the chosen one is proportional.
+- **Backup or restore is unavailable.** Install the server's client tools
+  (`pg_dump` and `psql`, or `mysqldump` and `mysql`) and put them on `PATH`.
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with tests where applicable
-4. Submit a pull request
-
-## Status
-
-Active beta, `v0.21.0-beta`. Known limits and open work are in
-[docs/slint-migration/plan.md](docs/slint-migration/plan.md).
-
-## License
-
-MIT License, see [LICENSE](LICENSE)
+Issues and pull requests are welcome at
+[github.com/KwaminaWhyte/db-hive](https://github.com/KwaminaWhyte/db-hive/issues).
+Run the commands under [Development](#development) before opening one, and
+attach a rendered screenshot for any UI change.
 
 ## Acknowledgments
 
-Inspired by [Beekeeper Studio](https://www.beekeeperstudio.io/), [DbGate](https://dbgate.org/), and [DBeaver](https://dbeaver.io/).
+Inspired by [Beekeeper Studio](https://www.beekeeperstudio.io/),
+[DbGate](https://dbgate.org/), [TablePlus](https://tableplus.com/) and
+[DBeaver](https://dbeaver.io/). Built with [Slint](https://slint.dev/),
+[Tokio](https://tokio.rs/) and [sqlx](https://github.com/launchbadge/sqlx).
 
-Built with [Slint](https://slint.dev/), [Tokio](https://tokio.rs/), and
-[sqlx](https://github.com/launchbadge/sqlx).
+## License
 
-For issues and feature requests: [GitHub Issues](https://github.com/KwaminaWhyte/db-hive/issues)
-
----
-
-**Built with ❤️ using Claude Code**
+MIT.

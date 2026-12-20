@@ -93,6 +93,8 @@ fn with_saved<T>(f: impl FnOnce(&mut Saved) -> T) -> T {
 /// last save for every window still open.
 pub fn run() -> Result<(), slint::PlatformError> {
     install_panic_hook();
+    // Read off the UI thread; Settings lists them once they are in.
+    crate::font_list::preload();
 
     let state = Arc::new(Mutex::new(AppState::new()));
     let load_error = dbhive_core::service::load_persisted(&state)

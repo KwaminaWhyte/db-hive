@@ -67,6 +67,20 @@ pub fn family_name(setting: &str) -> String {
         .to_string()
 }
 
+/// Installed family names as a picker lists them: sorted without regard to
+/// case, each once, without the hidden families an OS keeps for itself (their
+/// names start with a dot) or blank names.
+pub fn font_options(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = names
+        .into_iter()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty() && !n.starts_with('.'))
+        .collect();
+    out.sort_by_key(|n| n.to_lowercase());
+    out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    out
+}
+
 /// One row of a wrapped line: its pieces and the column each starts at,
 /// counted from the row's left edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +156,15 @@ mod tests {
 
     fn line(parts: &[(&str, u8)]) -> Vec<(String, u8)> {
         parts.iter().map(|(t, k)| (t.to_string(), *k)).collect()
+    }
+
+    #[test]
+    fn font_options_are_sorted_unique_and_skip_hidden_families() {
+        let names = [
+            "Menlo", ".SF NS", "arial", "Arial", "  ", "Zapfino", "Inter",
+        ]
+        .map(String::from);
+        assert_eq!(font_options(names), ["arial", "Inter", "Menlo", "Zapfino"]);
     }
 
     #[test]

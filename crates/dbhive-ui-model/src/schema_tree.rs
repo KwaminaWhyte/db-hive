@@ -389,6 +389,25 @@ impl SchemaTree {
         &self.databases
     }
 
+    /// What the sidebar's database picker lists: the open database first, then
+    /// every other one (the user's own before the server's). Empty when there
+    /// is nothing to switch to.
+    pub fn database_choices(&self) -> Vec<String> {
+        let others = || {
+            self.databases
+                .iter()
+                .filter(|d| **d != self.active_database)
+        };
+        if self.active_database.is_empty() || others().next().is_none() {
+            return Vec::new();
+        }
+        std::iter::once(&self.active_database)
+            .chain(others().filter(|d| !is_system_database(d)))
+            .chain(others().filter(|d| is_system_database(d)))
+            .cloned()
+            .collect()
+    }
+
     /// The databases the open one's menu offers to switch to: the user's own
     /// first, then the server's, at most [`MAX_SWITCH_TARGETS`].
     pub fn switch_targets(&self) -> Vec<String> {
@@ -1794,6 +1813,24 @@ mod tests {
         assert!(!actions(&menu)
             .iter()
             .any(|a| matches!(a, MenuAction::SwitchDatabase(_))));
+    }
+
+    #[test]
+    fn the_database_picker_lists_the_open_one_first_then_the_rest() {
+        assert_eq!(pg_tree().database_choices(), vec!["app", "analytics"]);
+        assert_eq!(mysql_tree().database_choices(), vec!["app", "mysql"]);
+
+        // One database: nothing to pick between.
+        let mut single = SchemaTree::new();
+        single.apply_overview(
+            &Overview {
+                databases: vec!["shop.sqlite".into()],
+                database: "shop.sqlite".into(),
+                schemas: vec![],
+            },
+            "main",
+        );
+        assert!(single.database_choices().is_empty());
     }
 
     #[test]
