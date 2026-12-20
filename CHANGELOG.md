@@ -1,16 +1,10 @@
 # Changelog
 
-## 0.21.0
+## 0.22.0
 
-DB Hive is a native Rust desktop app on Slint. One binary, one window server
-connection, no WebView and no bundler.
-
-- PostgreSQL, MySQL, SQLite, MongoDB, Redis, SQL Server and Turso drivers
-  over one shared core, with a Redis key browser (pattern scan, type filter,
-  per-type value readers, logical database switch).
-- Saved connections in folders, SSH tunnels, OS keyring for every secret,
-  password prompt when none is cached, and a Connection Lost screen that can
-  reconnect without losing open tabs.
+- Fixed: saved passwords and API keys now reach the OS keyring (Keychain,
+  Credential Manager, Secret Service). No keyring backend was compiled in
+  before, so they were held in memory and asked for again after a restart.
 - The top bar carries the way back and the connection's name, with the
   command search centred; the "DB Hive" label is gone.
 - Settings > Appearance picks a font from the installed ones for the
@@ -24,6 +18,18 @@ connection, no WebView and no bundler.
 - The connections screen lists recent queries: picking one connects and
   opens the statement in a tab, without running it. Clicking a connection
   that is already open goes back to its workspace.
+
+## 0.21.0
+
+DB Hive is a native Rust desktop app on Slint. One binary, one window server
+connection, no WebView and no bundler.
+
+- PostgreSQL, MySQL, SQLite, MongoDB, Redis, SQL Server and Turso drivers
+  over one shared core, with a Redis key browser (pattern scan, type filter,
+  per-type value readers, logical database switch).
+- Saved connections in folders, SSH tunnels, OS keyring for every secret,
+  password prompt when none is cached, and a Connection Lost screen that can
+  reconnect without losing open tabs.
 - SQL editor with syntax highlighting, autocomplete across schemas, Stop and
   Clear, query tabs with a right-click menu and a remembered pane layout.
 - Results grid with filters, sort, inline edits reviewed before commit, copy

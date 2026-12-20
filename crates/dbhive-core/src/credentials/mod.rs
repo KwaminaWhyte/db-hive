@@ -13,6 +13,22 @@ use crate::models::DbError;
 /// Service name for keyring entries
 const SERVICE_NAME: &str = "com.dbhive.app";
 
+/// The keyring entry for one account.
+///
+/// A scratch profile (`DBHIVE_DATA_DIR` set, as every controller test and the
+/// snapshot tools do) gets keyring's in-memory mock instead: a run against a
+/// throwaway data folder must not write to, or prompt for, the real keyring.
+fn entry(account: &str) -> keyring::Result<Entry> {
+    let scratch = std::env::var_os(crate::storage::DATA_DIR_ENV).is_some_and(|v| !v.is_empty());
+    if scratch {
+        let credential =
+            keyring::mock::default_credential_builder().build(None, SERVICE_NAME, account)?;
+        Ok(Entry::new_with_credential(credential))
+    } else {
+        Entry::new(SERVICE_NAME, account)
+    }
+}
+
 /// Credential manager for secure password storage
 pub struct CredentialManager;
 
@@ -27,7 +43,7 @@ impl CredentialManager {
     /// * `Ok(())` on success
     /// * `Err(DbError)` on failure
     pub fn save_password(connection_id: &str, password: &str) -> Result<(), DbError> {
-        let entry = Entry::new(SERVICE_NAME, connection_id).map_err(|e| {
+        let entry = entry(connection_id).map_err(|e| {
             DbError::CredentialError(format!("Failed to create keyring entry: {}", e))
         })?;
 
@@ -48,7 +64,7 @@ impl CredentialManager {
     /// * `Ok(None)` if password not found
     /// * `Err(DbError)` on other errors
     pub fn get_password(connection_id: &str) -> Result<Option<String>, DbError> {
-        let entry = Entry::new(SERVICE_NAME, connection_id).map_err(|e| {
+        let entry = entry(connection_id).map_err(|e| {
             DbError::CredentialError(format!("Failed to create keyring entry: {}", e))
         })?;
 
@@ -71,7 +87,7 @@ impl CredentialManager {
     /// * `Ok(())` on success or if entry doesn't exist
     /// * `Err(DbError)` on other errors
     pub fn delete_password(connection_id: &str) -> Result<(), DbError> {
-        let entry = Entry::new(SERVICE_NAME, connection_id).map_err(|e| {
+        let entry = entry(connection_id).map_err(|e| {
             DbError::CredentialError(format!("Failed to create keyring entry: {}", e))
         })?;
 

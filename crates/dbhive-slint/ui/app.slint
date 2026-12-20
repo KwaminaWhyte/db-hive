@@ -562,51 +562,6 @@ export component AppWindow inherits Window {
                 padding-left: 10px;
                 padding-right: 8px;
                 spacing: 10px;
-                // In a workspace: the way back, and which connection this is.
-                // Kept to the space left of the search, eliding beyond it.
-                if root.screen == Screen.workspace: HorizontalLayout {
-                    max-width: max(0px, (topbar.width - topbar.search-width) / 2 - 26px);
-                    spacing: 10px;
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 0;
-                        Button {
-                            text: "Connections";
-                            has-icon: true;
-                            icon: Icons.chevron-left;
-                            variant: ButtonVariant.ghost;
-                            clicked => { root.workspace-back(); }
-                        }
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 0;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        Rectangle {
-                            width: 1px;
-                            background: Theme.border;
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        spacing: 1px;
-                        Text {
-                            text: root.workspace-connection-name;
-                            color: Theme.foreground;
-                            font-size: Theme.size-body;
-                            font-weight: 700;
-                            overflow: elide;
-                        }
-                        if root.workspace-location-label != "": Text {
-                            text: root.workspace-location-label;
-                            color: Theme.muted-foreground;
-                            font-size: Theme.size-small;
-                            overflow: elide;
-                        }
-                    }
-                }
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
                     alignment: center;
@@ -624,6 +579,55 @@ export component AppWindow inherits Window {
                         icon: Icons.settings;
                         variant: ButtonVariant.ghost;
                         clicked => { root.open-settings(); }
+                    }
+                }
+            }
+            // In a workspace: the way back, and which connection this is.
+            // Kept to the space left of the search, eliding beyond it. It is
+            // placed, not laid out in the row: a width taken from the bar
+            // inside the bar's own layout is a binding loop.
+            if root.screen == Screen.workspace: HorizontalLayout {
+                x: 10px;
+                width: max(0px, (topbar.width - topbar.search-width) / 2 - 26px);
+                height: topbar.height;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Button {
+                        text: "Connections";
+                        has-icon: true;
+                        icon: Icons.chevron-left;
+                        variant: ButtonVariant.ghost;
+                        clicked => { root.workspace-back(); }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 0;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    Rectangle {
+                        width: 1px;
+                        background: Theme.border;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    spacing: 1px;
+                    Text {
+                        text: root.workspace-connection-name;
+                        color: Theme.foreground;
+                        font-size: Theme.size-body;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    if root.workspace-location-label != "": Text {
+                        text: root.workspace-location-label;
+                        color: Theme.muted-foreground;
+                        font-size: Theme.size-small;
+                        overflow: elide;
                     }
                 }
             }

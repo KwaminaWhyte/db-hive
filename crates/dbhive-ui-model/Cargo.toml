@@ -1,6 +1,6 @@
 [package]
 name = "dbhive-ui-model"
-version = "0.21.0"
+version = "0.22.0"
 description = "UI-independent view logic for DB Hive: SQL builders, validation, layout, formatting"
 edition = "2021"
 

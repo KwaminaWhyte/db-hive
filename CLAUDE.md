@@ -47,9 +47,10 @@ cargo run -p dbhive-slint --example smoke -- "Local Post"  # end-to-end check
 
 There is no Node, npm or bundler. Do not add one.
 
-Three `credentials::tests::*` failures are expected on macOS: they exercise
-the real OS keyring, which the system denies to an unsigned test binary. Do
-not "fix" them by weakening the tests; skip them as in Verify.
+`credentials::tests::*` exercise the real OS keyring, so they pass on a Mac
+with an unlocked keychain and fail on CI runners, which have none; Verify and
+CI skip them. Do not weaken them. Any run with `DBHIVE_DATA_DIR` set uses
+keyring's in-memory mock, so controller tests never touch the real keyring.
 
 Development aids, all unset in normal use: `DBHIVE_PLUGIN_SOURCES` (extra
 folders searched for bundled plugins) and `DBHIVE_DATA_DIR` (points every
@@ -138,6 +139,12 @@ agents report the wiring they need and apply it yourself.
   profiles declared on non-root workspace members.
 - **Rust**: edition 2021.
 - Results are capped at `MAX_RESULT_ROWS` (50,000); table views page.
+
+## Gotchas
+
+- `keyring` needs a backend feature per platform (`apple-native`,
+  `windows-native`, `async-secret-service`). With none it silently uses an
+  in-memory mock and no password is stored; that shipped unnoticed until 0.22.0.
 
 ## Documentation References
 
