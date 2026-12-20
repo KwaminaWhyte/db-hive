@@ -11,6 +11,10 @@ connection, no WebView and no bundler.
 - Saved connections in folders, SSH tunnels, OS keyring for every secret,
   password prompt when none is cached, and a Connection Lost screen that can
   reconnect without losing open tabs.
+- The schema sidebar shows only the open database. Switching to another is
+  a right-click on it, so a stray click can no longer close your open tables.
+- The tab strip scrolls once tabs outgrow it instead of widening the window.
+- Number columns are right-aligned in result and table grids.
 - The connections screen lists recent queries: picking one connects and
   opens the statement in a tab, without running it. Clicking a connection
   that is already open goes back to its workspace.

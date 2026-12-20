@@ -10,10 +10,15 @@
 //! Shape of the tree:
 //!
 //! ```text
-//! database            (the active one is expanded; others switch on open)
+//! database            (only the open one; see below)
 //!   schema            (Postgres family only)
 //!     table / view
 //! ```
+//!
+//! The server's other databases are not rows. A row that switches database
+//! when clicked sat one misplaced click away from closing every open table,
+//! so switching is a deliberate act: the open database's context menu lists
+//! the others.
 //!
 //! A driver with no schema level (MySQL, SQLite) hangs its tables straight off
 //! the database row; the one hidden schema node still exists in the state so
@@ -24,6 +29,9 @@ use dbhive_core::service_schema::{Overview, TableRef};
 
 use crate::format::thousands;
 use crate::table_editor::drop_confirmed;
+
+/// Most databases the open database's menu lists to switch to.
+pub const MAX_SWITCH_TARGETS: usize = 20;
 
 /// Most unloaded schemas a live search will load on the user's behalf.
 pub const MAX_SEARCH_LOADS: usize = 25;
@@ -153,7 +161,7 @@ pub enum Action {
     CreateTable(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
     ViewData,
     GenerateSelect,
@@ -163,7 +171,8 @@ pub enum MenuAction {
     Refresh,
     DropTable,
     CreateTable,
-    SwitchDatabase,
+    /// Switch the connection to the named database.
+    SwitchDatabase(String),
     CreateDatabase,
     /// Open the import wizard aimed at this table, or at this schema.
     ImportData,
@@ -172,7 +181,7 @@ pub enum MenuAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuEntry {
     pub action: MenuAction,
-    pub label: &'static str,
+    pub label: String,
     /// Name of a kit icon; the view maps it to the image.
     pub icon: &'static str,
     pub enabled: bool,
@@ -380,6 +389,22 @@ impl SchemaTree {
         &self.databases
     }
 
+    /// The databases the open one's menu offers to switch to: the user's own
+    /// first, then the server's, at most [`MAX_SWITCH_TARGETS`].
+    pub fn switch_targets(&self) -> Vec<String> {
+        let others = || {
+            self.databases
+                .iter()
+                .filter(|d| **d != self.active_database)
+        };
+        others()
+            .filter(|d| !is_system_database(d))
+            .chain(others().filter(|d| is_system_database(d)))
+            .take(MAX_SWITCH_TARGETS)
+            .cloned()
+            .collect()
+    }
+
     pub fn schema_level(&self) -> bool {
         self.schema_level
     }
@@ -564,8 +589,14 @@ impl SchemaTree {
             return out;
         }
 
+        // Only the open database is a row. If the server did not say which
+        // one that is, there is nothing to single out, so all are listed.
+        let known = !self.active_database.is_empty();
         for db in &self.databases {
             let active = *db == self.active_database;
+            if known && !active {
+                continue;
+            }
             if filtering && !self.database_matches(db, &needle) {
                 continue;
             }
@@ -577,8 +608,6 @@ impl SchemaTree {
                 kind: RowKind::Database,
                 label: db.clone(),
                 detail: String::new(),
-                // An inactive database opens by switching to it, so it still
-                // has a chevron: it will have children once it is the active one.
                 expandable: true,
                 expanded,
                 active,
@@ -856,9 +885,9 @@ impl SchemaTree {
     // -- Context menu --------------------------------------------------------------------
 
     pub fn menu_for(&self, id: &NodeId, caps: Caps) -> Vec<MenuEntry> {
-        let entry = |action, label, icon, enabled| MenuEntry {
+        let entry = |action, label: &str, icon, enabled| MenuEntry {
             action,
-            label,
+            label: label.to_string(),
             icon,
             enabled,
             danger: false,
@@ -866,21 +895,24 @@ impl SchemaTree {
         };
         match id {
             NodeId::Database(name) => {
-                let mut items = Vec::new();
-                if *name != self.active_database {
-                    items.push(entry(
-                        MenuAction::SwitchDatabase,
-                        "Switch to this database",
-                        "database",
-                        caps.switch_database,
-                    ));
-                }
-                items.push(entry(
+                let mut items = vec![entry(
                     MenuAction::Refresh,
                     "Refresh",
                     "refresh-cw",
                     *name == self.active_database,
-                ));
+                )];
+                if caps.switch_database {
+                    for (i, db) in self.switch_targets().into_iter().enumerate() {
+                        let mut e = entry(
+                            MenuAction::SwitchDatabase(db.clone()),
+                            &format!("Switch to {db}"),
+                            "database",
+                            true,
+                        );
+                        e.divider_above = i == 0;
+                        items.push(e);
+                    }
+                }
                 if caps.create_database {
                     let mut e = entry(MenuAction::CreateDatabase, "Create Database…", "plus", true);
                     e.divider_above = true;
@@ -1209,7 +1241,6 @@ mod tests {
         assert_eq!(
             labels(&t),
             vec![
-                "analytics",
                 "app",
                 "  public",
                 "    Customers",
@@ -1221,9 +1252,35 @@ mod tests {
     }
 
     #[test]
+    fn only_the_open_database_is_a_row() {
+        // The server's other databases are reached through the menu, never
+        // by a row that switches when clicked.
+        let t = pg_tree();
+        assert!(t.databases().contains(&"analytics".to_string()));
+        assert!(!t
+            .rows()
+            .iter()
+            .any(|r| r.id == NodeId::Database("analytics".into())));
+    }
+
+    #[test]
+    fn every_database_is_listed_when_the_open_one_is_unknown() {
+        let mut t = SchemaTree::new();
+        t.apply_overview(
+            &Overview {
+                databases: vec!["a".into(), "b".into()],
+                database: String::new(),
+                schemas: vec![],
+            },
+            "",
+        );
+        assert_eq!(labels(&t), vec!["a", "b"]);
+    }
+
+    #[test]
     fn a_driver_without_schemas_hangs_tables_off_the_database() {
         let t = mysql_tree();
-        assert_eq!(labels(&t), vec!["app", "  users", "mysql"]);
+        assert_eq!(labels(&t), vec!["app", "  users"]);
         assert!(!t.schema_level());
     }
 
@@ -1254,9 +1311,25 @@ mod tests {
     #[test]
     fn system_databases_are_dimmed() {
         let t = mysql_tree();
-        let rows = t.rows();
-        assert!(rows.iter().find(|r| r.label == "mysql").unwrap().dim);
-        assert!(!rows.iter().find(|r| r.label == "app").unwrap().dim);
+        assert!(!t.rows().iter().find(|r| r.label == "app").unwrap().dim);
+
+        let mut system = SchemaTree::new();
+        system.apply_overview(
+            &Overview {
+                databases: vec!["app".into(), "mysql".into()],
+                database: "mysql".into(),
+                schemas: vec![],
+            },
+            "mysql",
+        );
+        assert!(
+            system
+                .rows()
+                .iter()
+                .find(|r| r.label == "mysql")
+                .unwrap()
+                .dim
+        );
     }
 
     #[test]
@@ -1362,10 +1435,13 @@ mod tests {
     }
 
     #[test]
-    fn filtering_matches_a_database_name_too() {
+    fn filtering_matches_the_open_database_name_only() {
         let mut t = pg_tree();
+        t.set_filter("ap");
+        assert_eq!(labels(&t)[0], "app");
+        // Another database's name finds nothing: it is not in the tree.
         t.set_filter("analy");
-        assert_eq!(labels(&t), vec!["analytics"]);
+        assert!(labels(&t).is_empty());
     }
 
     #[test]
@@ -1403,13 +1479,13 @@ mod tests {
         let mut t = pg_tree();
         assert_eq!(cursor_label(&t), "");
         t.key(NavKey::Down);
-        assert_eq!(cursor_label(&t), "analytics");
+        assert_eq!(cursor_label(&t), "app");
         assert_eq!(t.key(NavKey::Up), Action::None);
         t.key(NavKey::End);
         assert_eq!(cursor_label(&t), "billing");
         assert_eq!(t.key(NavKey::Down), Action::None);
         t.key(NavKey::Home);
-        assert_eq!(cursor_label(&t), "analytics");
+        assert_eq!(cursor_label(&t), "app");
     }
 
     #[test]
@@ -1475,13 +1551,13 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_another_database_switches_to_it() {
+    fn the_keyboard_cannot_reach_another_database() {
+        // A cursor left on a database that is not a row starts over from the
+        // top instead of switching to it.
         let mut t = pg_tree();
         t.set_cursor(Some(NodeId::Database("analytics".into())));
-        assert_eq!(
-            t.key(NavKey::Enter),
-            Action::SwitchDatabase("analytics".into())
-        );
+        assert_eq!(t.key(NavKey::Enter), Action::Redraw);
+        assert_eq!(cursor_label(&t), "app");
     }
 
     #[test]
@@ -1489,7 +1565,7 @@ mod tests {
         let mut t = pg_tree();
         t.set_cursor(Some(NodeId::Database("app".into())));
         assert_eq!(t.key(NavKey::Left), Action::Redraw);
-        assert_eq!(labels(&t), vec!["analytics", "app"]);
+        assert_eq!(labels(&t), vec!["app"]);
         assert_eq!(t.key(NavKey::Right), Action::Redraw);
         assert!(labels(&t).len() > 2);
     }
@@ -1501,9 +1577,9 @@ mod tests {
             schema: "public".into(),
             name: "orders".into(),
         }));
-        t.set_filter("analy");
+        t.set_filter("bill");
         t.key(NavKey::Down);
-        assert_eq!(cursor_label(&t), "analytics");
+        assert_eq!(cursor_label(&t), "app");
     }
 
     #[test]
@@ -1610,7 +1686,7 @@ mod tests {
     }
 
     fn actions(items: &[MenuEntry]) -> Vec<MenuAction> {
-        items.iter().map(|m| m.action).collect()
+        items.iter().map(|m| m.action.clone()).collect()
     }
 
     #[test]
@@ -1697,12 +1773,49 @@ mod tests {
     }
 
     #[test]
-    fn a_database_menu_offers_switching_only_for_the_others() {
+    fn the_open_database_menu_lists_the_others_to_switch_to() {
         let t = pg_tree();
-        let active = actions(&t.menu_for(&NodeId::Database("app".into()), caps()));
-        assert!(!active.contains(&MenuAction::SwitchDatabase));
-        let other = actions(&t.menu_for(&NodeId::Database("analytics".into()), caps()));
-        assert!(other.contains(&MenuAction::SwitchDatabase));
+        let menu = t.menu_for(&NodeId::Database("app".into()), caps());
+        let switch = menu
+            .iter()
+            .find(|m| m.action == MenuAction::SwitchDatabase("analytics".into()))
+            .expect("the other database is offered");
+        assert_eq!(switch.label, "Switch to analytics");
+        assert!(switch.enabled && switch.divider_above);
+        // Never to itself.
+        assert!(!actions(&menu).contains(&MenuAction::SwitchDatabase("app".into())));
+
+        // A driver that cannot switch offers none.
+        let fixed = Caps {
+            switch_database: false,
+            ..caps()
+        };
+        let menu = t.menu_for(&NodeId::Database("app".into()), fixed);
+        assert!(!actions(&menu)
+            .iter()
+            .any(|a| matches!(a, MenuAction::SwitchDatabase(_))));
+    }
+
+    #[test]
+    fn switch_targets_put_the_servers_own_databases_last_and_are_capped() {
+        let mut t = SchemaTree::new();
+        let mut databases: Vec<String> = vec!["mysql".into(), "app".into(), "sys".into()];
+        databases.extend((0..30).map(|i| format!("db{i:02}")));
+        t.apply_overview(
+            &Overview {
+                databases,
+                database: "app".into(),
+                schemas: vec![],
+            },
+            "app",
+        );
+        let targets = t.switch_targets();
+        assert_eq!(targets.len(), MAX_SWITCH_TARGETS);
+        assert_eq!(targets[0], "db00");
+        assert!(!targets.contains(&"app".to_string()));
+
+        let small = mysql_tree();
+        assert_eq!(small.switch_targets(), vec!["mysql"]);
     }
 
     #[test]

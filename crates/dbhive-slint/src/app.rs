@@ -53,7 +53,7 @@ mod updates;
 pub mod windows;
 
 use crate::connection_editor as editor_view;
-use crate::grid_model::{layout_columns, LazyRows};
+use crate::grid_model::{layout_columns_aligned, LazyRows};
 use crate::palette_view;
 use crate::runtime;
 use crate::sql_highlight;
@@ -819,7 +819,8 @@ impl Ctx {
         w.set_workspace_result_message(message.as_str().into());
 
         let widths = vec![workspace_model::DEFAULT_COLUMN_WIDTH; result.columns.len()];
-        let (columns, total_width) = layout_columns(&result.columns, &widths);
+        let numeric = dbhive_ui_model::results_grid::numeric_columns(result);
+        let (columns, total_width) = layout_columns_aligned(&result.columns, &widths, &numeric);
         w.set_workspace_columns(columns);
         w.set_workspace_grid_width(total_width);
 

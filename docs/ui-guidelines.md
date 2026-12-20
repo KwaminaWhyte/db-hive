@@ -59,7 +59,8 @@ sips -s format png $S/ws.ppm --out $S/ws.png      # macOS
 Then open the PNG with the Read tool and actually look. Components available: `app`, `workspace`,
 `workspace-light`, `workspace-long`, `workspace-empty`, `workspace-loading`, `workspace-error`, `about`, `confirm`, `connection-editor`,
 `connection-editor-sqlite`, `kit-dark`, `kit-light`, `sql`, `sql-selection`, `sql-debug`,
-`connections`, `connections-light`, `connections-fresh` (no query run yet).
+`connections`, `connections-light`, `connections-fresh` (no query run yet),
+`workspace-many-tabs` (the tab strip scrolled to its last tab).
 
 Check, every time:
 

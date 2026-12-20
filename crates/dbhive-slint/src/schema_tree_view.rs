@@ -93,7 +93,7 @@ pub fn menu_items(entries: &[MenuEntry]) -> ModelRc<CtxItem> {
         entries
             .iter()
             .map(|e| CtxItem {
-                label: e.label.into(),
+                label: e.label.as_str().into(),
                 icon: e.icon.into(),
                 enabled: e.enabled,
                 danger: e.danger,

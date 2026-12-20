@@ -29,6 +29,32 @@ pub fn cell_text(value: &serde_json::Value) -> (String, bool) {
     }
 }
 
+/// Rows read to decide whether a column holds numbers.
+const NUMERIC_SAMPLE_ROWS: usize = 200;
+
+/// Which columns hold numbers, and so read best right-aligned (digits line
+/// up by place value).
+///
+/// A column counts when every value that is not NULL in the first
+/// [`NUMERIC_SAMPLE_ROWS`] rows is a number, and there is at least one. The
+/// test is the value's type as the driver returned it, never its text: a zip
+/// code or phone number stored as text stays left-aligned.
+pub fn numeric_columns(result: &QueryResult) -> Vec<bool> {
+    (0..result.columns.len())
+        .map(|c| {
+            let mut seen = false;
+            for row in result.rows.iter().take(NUMERIC_SAMPLE_ROWS) {
+                match row.get(c) {
+                    None | Some(serde_json::Value::Null) => {}
+                    Some(serde_json::Value::Number(_)) => seen = true,
+                    Some(_) => return false,
+                }
+            }
+            seen
+        })
+        .collect()
+}
+
 /// Row indices to display, after filtering and sorting.
 ///
 /// Returned as indices rather than cloned rows so a large result set is not
@@ -88,6 +114,36 @@ pub fn compare(a: Option<&serde_json::Value>, b: Option<&serde_json::Value>) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_column_is_numeric_by_value_type_not_by_how_its_text_looks() {
+        let r = QueryResult::with_data(
+            vec![
+                "id".into(),
+                "zip".into(),
+                "price".into(),
+                "mixed".into(),
+                "empty".into(),
+            ],
+            vec![
+                vec![json!(1), json!("00233"), json!(9.5), json!(1), json!(null)],
+                vec![
+                    json!(2),
+                    json!("10001"),
+                    json!(null),
+                    json!("x"),
+                    json!(null),
+                ],
+            ],
+        );
+        assert_eq!(numeric_columns(&r), vec![true, false, true, false, false]);
+    }
+
+    #[test]
+    fn no_rows_means_no_numeric_columns() {
+        let r = QueryResult::with_data(vec!["id".into()], vec![]);
+        assert_eq!(numeric_columns(&r), vec![false]);
+    }
 
     fn sample() -> QueryResult {
         QueryResult::with_data(
