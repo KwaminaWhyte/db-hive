@@ -280,6 +280,19 @@ impl Ctx {
     }
 
     fn connect(self: &Rc<Self>, id: String) {
+        self.clear_pending_sql();
+        self.connect_or_open(id);
+    }
+
+    /// Go to a connection's workspace: straight in when it is already open
+    /// in this window, through the connect flow otherwise.
+    fn connect_or_open(self: &Rc<Self>, id: String) {
+        let open = self.session.borrow().connected.contains(&id) && self.open_driver(&id).is_some();
+        if open {
+            if let Some(profile) = self.find_profile(&id) {
+                return self.open_workspace(profile);
+            }
+        }
         // Asks for a password first when none is stored.
         self.connect_begin(id);
     }
@@ -971,6 +984,8 @@ impl Ctx {
                     ctx.refresh_workspace();
                     // First load only: put back the tabs from the last session.
                     ctx.tabs_restore(loaded);
+                    // A recent query picked on the connections screen.
+                    ctx.open_pending_sql();
                     ctx.tree_seed(tree_generation, overview, &schema, for_tree);
                 })
             },

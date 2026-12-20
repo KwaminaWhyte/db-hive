@@ -500,6 +500,39 @@ export component BrandMark inherits VerticalLayout {
     }
 }
 
+// The brand on one line, for the head of a panel that has content under it:
+// a small app icon, the name, and the tagline beneath.
+export component BrandRow inherits HorizontalLayout {
+    in property <string> tagline;
+    spacing: 12px;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: center;
+        Image {
+            source: @image-url("../assets/hive-mark.png");
+            width: 40px;
+            height: 40px;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: "DB Hive";
+            color: Theme.foreground;
+            font-size: Theme.size-heading;
+            font-weight: 600;
+        }
+        if root.tagline != "": Text {
+            text: root.tagline;
+            color: Theme.muted-foreground;
+            font-size: Theme.size-small;
+            overflow: elide;
+        }
+    }
+}
+
 // One key as printed on a keycap: "Ctrl", "Shift", "N", "Esc". Used for
 // shortcut hints in the palette and the shortcuts help.
 export component KeyCap inherits Rectangle {

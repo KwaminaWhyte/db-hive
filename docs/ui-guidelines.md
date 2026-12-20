@@ -58,7 +58,8 @@ sips -s format png $S/ws.ppm --out $S/ws.png      # macOS
 
 Then open the PNG with the Read tool and actually look. Components available: `app`, `workspace`,
 `workspace-light`, `workspace-long`, `workspace-empty`, `workspace-loading`, `workspace-error`, `about`, `confirm`, `connection-editor`,
-`connection-editor-sqlite`, `kit-dark`, `kit-light`, `sql`, `sql-selection`, `sql-debug`.
+`connection-editor-sqlite`, `kit-dark`, `kit-light`, `sql`, `sql-selection`, `sql-debug`,
+`connections`, `connections-light`, `connections-fresh` (no query run yet).
 
 Check, every time:
 
@@ -97,8 +98,9 @@ finds every control where they expect it.
 
 1. Literal colours remain in `sql_editor.slint` and `app.slint` (section 2); the token check counts
    them, so burn them down when touching those files.
-2. Connection list and workspace header have large dead areas. Fill with useful content (recent
-   queries, connection health), do not just centre a lone empty state in a 1280 pixel window.
+2. The workspace header has a large dead area. Fill it with useful content (connection health),
+   do not just leave it empty in a 1280 pixel window. The connection list's side panel now lists
+   recent queries; it falls back to the brand only before the first query is run.
 3. Menu text in snapshots: check in the real window before touching it (section 5).
 4. The native menu bar is not drawn in snapshots; verify menu changes by running the app and
    capturing the window with `scripts/window-shot.sh`.

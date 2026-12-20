@@ -49,7 +49,8 @@ scripts/check-ui-tokens.sh                    # ratchet, 5 known literals
 ## What is built
 
 Connections (folders, favourites, SSH tunnels, colour tags, password prompt,
-keychain, connection-lost recovery), multi-window, command palette with live
+keychain, connection-lost recovery, recent queries on the connections screen
+that connect and open in a tab without running), multi-window, command palette with live
 rebindable shortcuts, SQL editor with autocomplete and Stop, query tabs with
 context menu and remembered layout, results grid with filter and sort, cell
 selection and copy, CSV and JSON export, text and JSON views, Bar, Line, Area
@@ -95,6 +96,12 @@ diagram on a non-default schema.
 - Two windows editing Settings at once: opening Settings reloads the file
   unless the draft is dirty, but a window that never opens it keeps its
   startup copy for behavior such as the query timeout.
+- Result and table grids left-align every column. Right-aligning numbers
+  needs the column's declared type from the driver: values alone cannot tell
+  a NUMERIC that arrives as text from a zip code.
+- Recent queries were checked in snapshots and by a controller test on
+  SQLite, not clicked in the real window or against a connection that asks
+  for a password.
 - Menus and keyboard focus were not clicked through in the real window; the
   button and Redis paths were. Repeat that walkthrough after a menu change.
 

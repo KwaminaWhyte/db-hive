@@ -352,12 +352,49 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
         //   palette-light-filtered, shortcuts, shortcuts-filtered,
         //   shortcuts-empty, shortcuts-light.
         _ if name.starts_with("palette") || name.starts_with("shortcuts") => command_overlay(name),
-        "connections" | "connections-light" => {
+        // `connections-fresh` is the list before any query was run: the side
+        // panel is the welcome brand instead of the recent queries.
+        "connections" | "connections-light" | "connections-fresh" => {
             let c = AppWindow::new().expect("AppWindow");
             if name == "connections-light" {
                 c.global::<Theme>().set_dark(false);
             }
             c.set_app_version("0.21.0".into());
+            if name != "connections-fresh" {
+                let recent = |id: &str, summary: &str, detail: &str| RecentItem {
+                    id: id.into(),
+                    summary: summary.into(),
+                    detail: detail.into(),
+                };
+                c.global::<ConnectionsState>()
+                    .set_recent(slint::ModelRc::new(slint::VecModel::from(vec![
+                        recent(
+                            "h1",
+                            "SELECT c.id, c.name, SUM(o.total) AS revenue FROM customers c JOIN orders o ON o.customer_id = c.id",
+                            "Production Postgres \u{b7} 5m ago",
+                        ),
+                        recent(
+                            "h2",
+                            "-- Top customers by revenue",
+                            "Production Postgres \u{b7} 42m ago",
+                        ),
+                        recent(
+                            "h3",
+                            "UPDATE products SET price = price * 1.05 WHERE category = 'tea'",
+                            "Local MySQL \u{b7} 3h ago",
+                        ),
+                        recent(
+                            "h4",
+                            "SELECT * FROM events ORDER BY created_at DESC LIMIT 100",
+                            "Analytics SQLite \u{b7} 2d ago",
+                        ),
+                        recent(
+                            "h5",
+                            "EXPLAIN ANALYZE SELECT * FROM orders WHERE status = 'paid'",
+                            "A connection with a very long name that must be elided \u{b7} 2026-12-01 09:14:22",
+                        ),
+                    ])));
+            }
             let item = |id: &str,
                         n: &str,
                         host: &str,

@@ -11,6 +11,9 @@ connection, no WebView and no bundler.
 - Saved connections in folders, SSH tunnels, OS keyring for every secret,
   password prompt when none is cached, and a Connection Lost screen that can
   reconnect without losing open tabs.
+- The connections screen lists recent queries: picking one connects and
+  opens the statement in a tab, without running it. Clicking a connection
+  that is already open goes back to its workspace.
 - SQL editor with syntax highlighting, autocomplete across schemas, Stop and
   Clear, query tabs with a right-click menu and a remembered pane layout.
 - Results grid with filters, sort, inline edits reviewed before commit, copy
