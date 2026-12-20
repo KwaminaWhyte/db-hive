@@ -1,27 +1,39 @@
 name: "Release"
 
+# Pushing a tag `vX.Y.Z` builds every platform, then publishes a GitHub
+# release with the builds, their checksums and `latest.json`, the manifest
+# the app's update check reads. The tag must match the version in
+# crates/dbhive-slint/Cargo.toml and CHANGELOG.md must have that section.
 on:
   workflow_dispatch:
   push:
     tags:
       - "v*"
 
+env:
+  # A developer's .cargo/config.toml may point target-dir elsewhere; the
+  # packaging steps below expect it here.
+  CARGO_TARGET_DIR: target
+
 jobs:
   build:
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: "macos-latest"
             target: "aarch64-apple-darwin"
-          - platform: "macos-13"
+            name: "macos-arm64"
+          # Built on the Apple Silicon runner too: it cross-compiles to Intel.
+          - platform: "macos-latest"
             target: "x86_64-apple-darwin"
+            name: "macos-x64"
           - platform: "ubuntu-22.04"
             target: "x86_64-unknown-linux-gnu"
+            name: "linux-x64"
           - platform: "windows-latest"
             target: "x86_64-pc-windows-msvc"
+            name: "windows-x64"
 
     runs-on: ${{ matrix.platform }}
 
@@ -29,11 +41,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # eframe renders through wgpu and opens a window through winit, which
-      # on Linux needs X11/Wayland and udev development headers. There is no
-      # WebView dependency any more.
+      # Slint opens its window through winit, which on Linux needs the
+      # X11/Wayland headers; TLS links OpenSSL and text uses fontconfig.
       - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -45,6 +56,8 @@ jobs:
             libwayland-dev \
             libxkbcommon-dev \
             libudev-dev \
+            libssl-dev \
+            libfontconfig1-dev \
             pkg-config
 
       - name: Install Rust
@@ -57,27 +70,90 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Check
-        run: cargo check --workspace --target ${{ matrix.target }}
+      - name: Version
+        id: version
+        shell: bash
+        run: echo "version=$(grep -m1 '^version' crates/dbhive-slint/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
 
-      # The three credentials tests exercise the real OS keyring, which CI
-      # runners do not provide. Everything else must pass.
+      # Tests run on the host; the Intel macOS job would only repeat the
+      # Apple Silicon one. The credentials tests need a real OS keyring,
+      # which runners do not provide. Everything else must pass.
       - name: Test
+        if: matrix.name != 'macos-x64'
         run: cargo test --workspace -- --skip credentials::tests
 
-      - name: Build
-        run: cargo build --release -p dbhive-slint --target ${{ matrix.target }}
+      - name: Build and package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./packaging/build-macos-app.sh --target ${{ matrix.target }}
+          mkdir -p dist
+          ditto -c -k --keepParent "target/release/bundle/DB Hive.app" \
+            "dist/DB-Hive-${{ steps.version.outputs.version }}-${{ matrix.name }}.zip"
 
-      - name: Package (macOS)
-        if: startsWith(matrix.platform, 'macos')
-        run: ./packaging/build-macos-app.sh --target ${{ matrix.target }}
+      - name: Build and package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release -p dbhive-slint --target ${{ matrix.target }}
+          dir="DB-Hive-${{ steps.version.outputs.version }}-${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          cp "target/${{ matrix.target }}/release/dbhive" "dist/$dir/dbhive"
+          tar -C dist -czf "dist/$dir.tar.gz" "$dir"
+          rm -r "dist/$dir"
 
-      - name: Upload artifact
+      - name: Build and package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --release -p dbhive-slint --target ${{ matrix.target }}
+          dir="DB-Hive-${{ steps.version.outputs.version }}-${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          cp "target/${{ matrix.target }}/release/dbhive.exe" "dist/$dir/DB Hive.exe"
+          (cd dist && 7z a -tzip "$dir.zip" "$dir" > /dev/null)
+          rm -r "dist/$dir"
+
+      - name: Upload build
         uses: actions/upload-artifact@v4
         with:
-          name: dbhive-${{ matrix.target }}
-          path: |
-            target/${{ matrix.target }}/release/dbhive
-            target/${{ matrix.target }}/release/dbhive.exe
-            target/release/bundle/
-          if-no-files-found: ignore
+          name: dbhive-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Only for a tag, and only when every platform built: a release missing a
+  # platform, or missing latest.json, breaks the update check for everyone.
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dbhive-*
+          merge-multiple: true
+
+      # Fails when the tag and Cargo.toml disagree or the changelog has no
+      # section for this version, before anything is published.
+      - name: Write latest.json
+        run: scripts/make-update-manifest.sh "$GITHUB_REF_NAME" dist/latest.json
+
+      - name: Checksums and notes
+        run: |
+          (cd dist && sha256sum DB-Hive-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          python3 -c "import json; print(json.load(open('dist/latest.json'))['notes'])" > notes.md
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --title "DB Hive ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi

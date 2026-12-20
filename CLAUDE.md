@@ -146,6 +146,12 @@ agents report the wiring they need and apply it yourself.
   `windows-native`, `async-secret-service`). With none it silently uses an
   in-memory mock and no password is stored; that shipped unnoticed until 0.22.0.
 
+- A release needs `latest.json` as an asset or every installed app's update
+  check gets a 404. `scripts/make-update-manifest.sh <version>` writes it;
+  the Release workflow runs it on a tag.
+- A hidden element still counts towards the window's minimum size through
+  its text. The clipboard sink is emptied after each copy for that reason.
+
 ## Documentation References
 
 - `docs/slint-migration/plan.md`: what is done, what is open, and why

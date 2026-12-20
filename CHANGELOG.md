@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: copying a lot of text (for example Copy as JSON on many rows) no
+  longer pushes the pager, status line and any dialog off the bottom of the
+  window.
+- The release workflow publishes the builds, their checksums and
+  `latest.json` for the update check.
+
 ## 0.22.0
 
 - Fixed: saved passwords and API keys now reach the OS keyring (Keychain,

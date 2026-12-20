@@ -1366,6 +1366,10 @@ export component ClipboardSink inherits Rectangle {
         holder.text = text;
         holder.select-all();
         holder.copy();
+        // Empty it again: the text it holds counts towards the window's
+        // minimum height, so a long copy left in here grew the content past
+        // the window and pushed footers and dialogs off the bottom.
+        holder.text = "";
     }
 
     holder := TextInput {
