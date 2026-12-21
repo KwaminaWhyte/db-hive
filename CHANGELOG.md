@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.24.0
 
 - A new look across the whole app: calmer dark surfaces, softer text,
   rounded tabs, a clearer selected table in the schema tree, and more room
@@ -25,6 +25,9 @@
   differed from the system's, and the first Redis value was cut off.
 - Fixed: the window's title bar stayed white in the dark theme when the
   system was in light mode.
+- Fixed: the connection form had a stray sideways scroll bar on Linux, and
+  some connection errors said "Connection failed" twice.
+- New download for Linux on ARM (`linux-arm64`).
 
 ## 0.23.3
 
