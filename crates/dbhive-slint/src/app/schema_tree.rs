@@ -481,6 +481,12 @@ impl Ctx {
     }
 
     /// The manual refresh button: everything again.
+    /// Refresh, asked for by the person: say so when it is done.
+    fn tree_refresh_asked(self: &Rc<Self>) {
+        self.session.borrow_mut().announce_tables = true;
+        self.tree_refresh_all();
+    }
+
     fn tree_refresh_all(self: &Rc<Self>) {
         self.session.borrow_mut().tree.model.invalidate_all();
         self.load_tables();
@@ -593,8 +599,14 @@ impl Ctx {
             }
             (MenuAction::DropTable, Some(t)) => self.tree_start_drop(&schema, &t),
             (MenuAction::Refresh, _) => match id {
-                NodeId::Database(_) => self.tree_refresh_all(),
-                _ => self.tree_refresh_schema(&schema),
+                NodeId::Database(_) => self.tree_refresh_asked(),
+                _ => {
+                    // Another schema loads in place, under its own row.
+                    let current =
+                        self.session.borrow().workspace.schema.as_deref() == Some(&*schema);
+                    self.session.borrow_mut().announce_tables = current;
+                    self.tree_refresh_schema(&schema)
+                }
             },
             (MenuAction::CreateTable, _) => self.tree_create_table_in(&schema),
             (MenuAction::SwitchDatabase(db), _) => self.tree_switch_database(db),
@@ -1598,7 +1610,7 @@ pub(super) fn wire(window: &AppWindow, ctx: &Rc<Ctx>) {
     on!(on_nav, |ctx, code| ctx.tree_nav(code));
     on!(on_filter_edited, |ctx, t| ctx.tree_filter(&t));
     on!(on_clear_filter, |ctx| ctx.tree_clear_filter());
-    on!(on_refresh, |ctx| ctx.tree_refresh_all());
+    on!(on_refresh, |ctx| ctx.tree_refresh_asked());
     on!(on_retry, |ctx| ctx.tree_retry());
     on!(on_create_table, |ctx| ctx.tree_create_table_here());
     on!(on_menu_chosen, |ctx, i| ctx.tree_menu_chosen(i));

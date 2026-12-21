@@ -114,9 +114,17 @@ component Toast inherits Rectangle {
 
     property <color> fg: root.item.tone == Tone.success ? Theme.success
         : root.item.tone == Tone.danger ? Theme.destructive
+        : root.item.tone == Tone.warning ? Theme.warning
         : Theme.primary;
 
-    width: 360px;
+    // Fades in, so a new one catches the eye without jumping.
+    property <bool> entered: false;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: 140ms; easing: ease-out; }
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.item.text;
     background: Theme.popover;
     border-radius: Theme.radius-card;
     border-width: 1px;
@@ -133,7 +141,7 @@ component Toast inherits Rectangle {
             alignment: center;
             Icon {
                 source: root.item.tone == Tone.success ? Icons.circle-check
-                    : root.item.tone == Tone.danger ? Icons.triangle-alert
+                    : root.item.tone == Tone.danger || root.item.tone == Tone.warning ? Icons.triangle-alert
                     : Icons.info;
                 tint: root.fg;
             }
@@ -745,7 +753,7 @@ export component AppWindow inherits Window {
                                     horizontal-stretch: 1;
                                 }
                                 Text {
-                                    text: "⌘K";
+                                    text: Platform.os == OperatingSystemType.macos ? "⌘K" : "Ctrl K";
                                     color: Theme.dim-foreground;
                                     font-size: Theme.size-small;
                                     vertical-alignment: center;
@@ -854,19 +862,6 @@ export component AppWindow inherits Window {
 
     // Never drawn; `copy-to-clipboard` fills it and copies.
     clipboard-sink := ClipboardSink { }
-
-    // Toasts, bottom right, above everything.
-    VerticalLayout {
-        x: root.width - 380px;
-        y: root.height - self.preferred-height - 16px;
-        width: 360px;
-        spacing: 8px;
-        alignment: end;
-        for t in root.toasts: Toast {
-            item: t;
-            dismiss => { root.dismiss-toast(t.id); }
-        }
-    }
 
     // History, snippets and templates. Below the dialogs, so a confirmation
     // raised from the panel (clear history, delete a snippet) shows above it.
@@ -1096,6 +1091,23 @@ export component AppWindow inherits Window {
                     close => { root.shortcuts-close(); }
                 }
             }
+        }
+    }
+
+    // Toasts, above every panel and dialog: declared after them, because what
+    // is declared later is drawn on top. Bottom centre, where panels and
+    // dialogs keep no buttons.
+    VerticalLayout {
+        x: (root.width - self.width) / 2;
+        // The height has to be given: by default it is the window's, which put
+        // every toast below the bottom edge, where nobody ever saw one.
+        height: self.preferred-height;
+        y: root.height - self.height - 20px;
+        width: 400px;
+        spacing: 8px;
+        for t in root.toasts: Toast {
+            item: t;
+            dismiss => { root.dismiss-toast(t.id); }
         }
     }
 

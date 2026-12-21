@@ -14,7 +14,7 @@ use dbhive_core::drivers::DatabaseDriver;
 use dbhive_core::models::metadata::TableInfo;
 use dbhive_core::models::{ConnectionProfile, DbDriver};
 use dbhive_core::state::AppState;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use dbhive_ui_model::command_palette::{CommandId, Scope, IS_MAC};
 use dbhive_ui_model::connection_editor::{
@@ -29,6 +29,7 @@ use dbhive_ui_model::results_grid::visible_rows;
 use dbhive_ui_model::settings_editor::{
     destructive_warnings, query_timeout, timeout_message, trim_history,
 };
+use dbhive_ui_model::shell::{background_run_message, refreshed_message};
 use dbhive_ui_model::workspace_tabs::{capped_result_summary, result_summary, TabKind, Tabs};
 
 mod builder;
@@ -174,10 +175,18 @@ impl Default for Editor {
     }
 }
 
+/// Toasts on screen at once; older ones give way.
+const MAX_TOASTS: usize = 4;
+
 /// UI-thread session state. Shared with callbacks through `Rc<RefCell<_>>`,
 /// which is fine because Slint callbacks all run on the UI thread.
 #[derive(Default)]
 struct Session {
+    /// The person asked for the table list again, so say when it is back.
+    /// Loads the app starts by itself stay quiet.
+    announce_tables: bool,
+    /// The same for the rows of one table tab.
+    announce_table: Option<u64>,
     search: String,
     connected: HashSet<String>,
     connecting: Option<String>,
@@ -270,11 +279,14 @@ impl Ctx {
             let mut s = self.session.borrow_mut();
             s.next_toast += 1;
             let id = s.next_toast;
-            s.toasts.push(ToastItem {
-                id,
-                text: text.into().into(),
-                tone,
-            });
+            let text: SharedString = text.into().into();
+            // Repeating an action renews its toast instead of stacking copies,
+            // and a burst never covers the window.
+            s.toasts.retain(|t| t.text != text);
+            while s.toasts.len() >= MAX_TOASTS {
+                s.toasts.remove(0);
+            }
+            s.toasts.push(ToastItem { id, text, tone });
             id
         };
         self.refresh_toasts();
@@ -385,6 +397,15 @@ impl Ctx {
                     ctx.session.borrow_mut().connected.remove(&id);
                     match result {
                         Ok(()) => {
+                            let name = ctx
+                                .state
+                                .lock()
+                                .unwrap()
+                                .get_profile(&id)
+                                .map(|p| p.name.clone());
+                            if let Some(name) = name {
+                                ctx.toast(format!("Disconnected from {name}"), Tone::Neutral);
+                            }
                             // The workspace screen has nothing to show once its
                             // connection is gone.
                             let showing_it = ctx.session.borrow().workspace.connection_id == id;
@@ -1054,6 +1075,11 @@ impl Ctx {
                     // A recent query picked on the connections screen.
                     ctx.open_pending_sql();
                     ctx.tree_seed(tree_generation, overview, &schema, for_tree);
+                    let asked = std::mem::take(&mut ctx.session.borrow_mut().announce_tables);
+                    if asked && loaded {
+                        let n = ctx.session.borrow().workspace.tables.len();
+                        ctx.toast(refreshed_message(n), Tone::Success);
+                    }
                 })
             },
         );
@@ -1252,11 +1278,21 @@ impl Ctx {
                     if let Err(e) = &outcome {
                         ctx.connection_lost_check(&connection_id, e);
                     }
-                    {
+                    let elsewhere = {
                         let mut s = ctx.session.borrow_mut();
+                        let tabs = &s.workspace.tabs;
+                        // Finished while the person was in another tab.
+                        let note = (tabs.active().map(|t| t.id) != Some(id))
+                            .then(|| tabs.get(id))
+                            .flatten()
+                            .map(|t| background_run_message(&t.title, &outcome));
                         s.workspace
                             .tabs
                             .finish_run_capped(id, seq, outcome, elapsed, max_rows);
+                        note
+                    };
+                    if let Some((text, ok)) = elsewhere {
+                        ctx.toast(text, if ok { Tone::Success } else { Tone::Danger });
                     }
                     ctx.refresh_workspace();
                     ctx.results_plan_after_run();
@@ -1487,7 +1523,14 @@ impl Ctx {
         let ctx = self.command_context();
         match status(id, &ctx) {
             Status::Enabled => {}
-            other => return Outcome::Refused(other.reason()),
+            other => {
+                // A shortcut or menu item that does nothing looks broken.
+                let reason = other.reason();
+                if !reason.is_empty() {
+                    self.toast(reason, Tone::Neutral);
+                }
+                return Outcome::Refused(reason);
+            }
         }
         let Some(w) = self.window.upgrade() else {
             return Outcome::Ran;
@@ -1500,7 +1543,10 @@ impl Ctx {
             CommandId::GoSettings => w.invoke_open_settings(),
             CommandId::GoAbout => w.set_show_about(true),
             CommandId::NewConnection => self.open_new_connection(),
-            CommandId::RefreshMetadata => self.load_tables(),
+            CommandId::RefreshMetadata => {
+                self.session.borrow_mut().announce_tables = true;
+                self.load_tables()
+            }
             CommandId::GoVisualQueryBuilder => self.builder_open(),
             CommandId::NewTable => self.table_dialog_open_create(),
             CommandId::GoErDiagram => self.open_erd(),

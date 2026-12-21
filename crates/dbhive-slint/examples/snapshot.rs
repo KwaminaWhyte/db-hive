@@ -776,6 +776,32 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             if has("saving") {
                 view.saving = true;
             }
+            if has("toasts") {
+                // Toasts have to show above the open dialog.
+                let toast = |id, text: &str, tone| dbhive_slint::ToastItem {
+                    id,
+                    text: text.into(),
+                    tone,
+                };
+                c.set_toasts(slint::ModelRc::new(slint::VecModel::from(vec![
+                    toast(1, "Settings saved", dbhive_slint::Tone::Success),
+                    toast(
+                        2,
+                        "Close the open dialog first",
+                        dbhive_slint::Tone::Neutral,
+                    ),
+                    toast(
+                        3,
+                        "The key file is readable by others",
+                        dbhive_slint::Tone::Warning,
+                    ),
+                    toast(
+                        4,
+                        "Could not save snippets: the disk is full",
+                        dbhive_slint::Tone::Danger,
+                    ),
+                ])));
+            }
 
             // The same live effects the controller applies.
             let a = ed.appearance(Some(!has("light")));
@@ -4181,6 +4207,13 @@ fn main() {
     }) {
         window.dispatch_event(WindowEvent::PointerMoved {
             position: slint::LogicalPosition::new(x, y),
+        });
+        // A first frame starts any entry animation; the one saved below is
+        // drawn after it has finished.
+        let mut first = vec![PremultipliedRgbaColor::default(); (pw * ph) as usize];
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut first, pw as usize);
         });
         for _ in 0..8 {
             slint::platform::update_timers_and_animations();

@@ -136,12 +136,15 @@ impl Ctx {
         self.updates_project();
     }
 
-    fn updates_open_release(&self) {
+    fn updates_open_release(self: &Rc<Self>) {
         if let Err(e) = std::process::Command::new(OPEN_CMD)
             .arg(RELEASES_URL)
             .spawn()
         {
-            eprintln!("Warning: could not open the release page: {e}");
+            self.toast(
+                format!("Could not open the browser: {e}. The page is {RELEASES_URL}"),
+                crate::Tone::Danger,
+            );
         }
     }
 

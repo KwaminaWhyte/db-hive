@@ -478,10 +478,14 @@ impl Ctx {
             },
             |saved| {
                 with_ctx(|ctx| {
-                    ctx.session.borrow_mut().history.snippets_error = match saved {
+                    let error = match saved {
                         Ok(()) => String::new(),
                         Err(e) => format!("Could not save snippets: {e}"),
                     };
+                    if !error.is_empty() {
+                        ctx.toast(error.clone(), Tone::Danger);
+                    }
+                    ctx.session.borrow_mut().history.snippets_error = error;
                     ctx.refresh_history_panel();
                 })
             },
@@ -707,10 +711,14 @@ impl Ctx {
             async move { save_templates(&snapshot) },
             |saved| {
                 with_ctx(|ctx| {
-                    ctx.session.borrow_mut().history.templates_error = match saved {
+                    let error = match saved {
                         Ok(()) => String::new(),
                         Err(e) => format!("Could not save templates: {e}"),
                     };
+                    if !error.is_empty() {
+                        ctx.toast(error.clone(), Tone::Danger);
+                    }
+                    ctx.session.borrow_mut().history.templates_error = error;
                     ctx.refresh_history_panel();
                 })
             },
@@ -983,10 +991,14 @@ impl Ctx {
                         ctx.session.borrow_mut().history.tab = PanelTab::Templates;
                         ctx.set_panel_mode(PanelMode::Lists);
                         ctx.refresh_history_panel();
-                        ctx.toast(
-                            format!("Imported {}", count_label(count, "template", "templates")),
-                            Tone::Success,
-                        );
+                        if count == 0 {
+                            ctx.toast("Every template in that file is already here", Tone::Neutral);
+                        } else {
+                            ctx.toast(
+                                format!("Imported {}", count_label(count, "template", "templates")),
+                                Tone::Success,
+                            );
+                        }
                     }
                 })
             },

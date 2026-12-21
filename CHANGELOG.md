@@ -11,6 +11,16 @@
 - Icon-only buttons show their name when the pointer rests on them.
 - The Redis key browser opens from the top bar, and buttons added by plugins
   sit beside the tabs.
+- Fixed: messages such as "Settings saved", "Copied cell" or "Could not
+  connect" never appeared, because they were drawn below the window's edge.
+  They now show at the bottom centre, above any open dialog.
+- New messages: when you disconnect, when a refresh finishes, when a query
+  finishes in another tab, when a snippet or template could not be saved,
+  and why a shortcut or menu item cannot run right now.
+- Settings no longer offers to download and install updates automatically;
+  those switches never did anything. Update checks work as before.
+- Shortcut hints show the keys of the system you are on: Ctrl on Windows and
+  Linux.
 - Fixed: on Linux the menu bar could be unreadable when the app's theme
   differed from the system's, and the first Redis value was cut off.
 - Fixed: the window's title bar stayed white in the dark theme when the

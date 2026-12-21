@@ -295,7 +295,7 @@ export component SettingsDialog inherits Rectangle {
                                 VerticalLayout {
                                     SettingRow {
                                         title: "Check for updates automatically";
-                                        description: "Saved only. Updating is not built into this version yet.";
+                                        description: "Tells you when a newer version is out. You download it yourself.";
                                         last: !root.data.auto-check-updates;
                                         Toggle {
                                             checked: root.data.auto-check-updates;
@@ -305,28 +305,12 @@ export component SettingsDialog inherits Rectangle {
                                     if root.data.auto-check-updates: SettingRow {
                                         title: "Check interval";
                                         description: "Hours between checks (1 to 168)";
+                                        last: true;
                                         error: root.data.update-interval-error;
                                         TextField {
                                             width: 72px;
                                             text: root.data.update-interval;
                                             edited(t) => { root.update-interval-changed(t); }
-                                        }
-                                    }
-                                    if root.data.auto-check-updates: SettingRow {
-                                        title: "Download updates automatically";
-                                        last: !root.data.auto-download;
-                                        Toggle {
-                                            checked: root.data.auto-download;
-                                            toggled => { root.toggle-auto-download(); }
-                                        }
-                                    }
-                                    if root.data.auto-check-updates && root.data.auto-download: SettingRow {
-                                        title: "Install updates automatically";
-                                        description: "Install downloaded updates and restart";
-                                        last: true;
-                                        Toggle {
-                                            checked: root.data.auto-install;
-                                            toggled => { root.toggle-auto-install(); }
                                         }
                                     }
                                 }

@@ -263,7 +263,7 @@ export component WorkspaceScreen inherits VerticalLayout {
                     VerticalLayout {
                         alignment: center;
                         Text {
-                            text: root.running ? "Running…" : "⌘/Ctrl + Enter";
+                            text: root.running ? "Running…" : (Platform.os == OperatingSystemType.macos ? "⌘ Enter" : "Ctrl + Enter");
                             color: root.running ? Theme.muted-foreground : Theme.dim-foreground;
                             font-size: Theme.size-small;
                         }

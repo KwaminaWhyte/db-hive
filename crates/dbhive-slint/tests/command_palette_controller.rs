@@ -408,6 +408,12 @@ async fn scenario(w: AppWindow, settings_raised: Rc<Cell<u32>>, finished: Rc<Cel
         !w.get_show_about(),
         "a menu command must not run under a dialog either"
     );
+    assert!(
+        w.get_toasts()
+            .iter()
+            .any(|t| t.text == "Close the open dialog first"),
+        "a refused command has to say why"
+    );
     w.invoke_editor_cancel();
     w.set_show_connection_editor(false);
     settle().await;

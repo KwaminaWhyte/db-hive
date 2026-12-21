@@ -215,6 +215,7 @@ impl Ctx {
                     if let Err(e) = &out {
                         ctx.connection_lost_check(&lost_id, e);
                     }
+                    let ok = out.is_ok();
                     let landed = ctx
                         .session
                         .borrow_mut()
@@ -224,6 +225,7 @@ impl Ctx {
                     if landed {
                         ctx.inspector_page_landed(id);
                         ctx.refresh_workspace();
+                        ctx.inspector_announce(id, ok);
                     }
                 })
             },
@@ -301,7 +303,24 @@ impl Ctx {
 
     fn inspector_reload(self: &Rc<Self>) {
         if let Some((id, ())) = self.with_active_view(|_, _| ()) {
+            self.session.borrow_mut().announce_table = Some(id);
             self.inspector_load_meta(id, true);
+        }
+    }
+
+    /// Rows often come back unchanged, so a refresh the person asked for says
+    /// that it happened. An error is already shown in place of the rows.
+    fn inspector_announce(self: &Rc<Self>, id: u64, ok: bool) {
+        let title = {
+            let mut s = self.session.borrow_mut();
+            if s.announce_table != Some(id) {
+                return;
+            }
+            s.announce_table = None;
+            s.workspace.tabs.get(id).map(|t| t.title.clone())
+        };
+        if let (true, Some(title)) = (ok, title) {
+            self.toast(format!("Refreshed {title}"), Tone::Success);
         }
     }
 

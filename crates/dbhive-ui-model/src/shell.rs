@@ -303,9 +303,65 @@ pub fn worker_panic_toast() -> &'static str {
      report it with the log."
 }
 
+/// The toast after a refresh of the table list the person asked for.
+pub fn refreshed_message(tables: usize) -> String {
+    match tables {
+        0 => "Refreshed: no tables".to_string(),
+        1 => "Refreshed: 1 table".to_string(),
+        n => format!("Refreshed: {} tables", crate::format::thousands(n)),
+    }
+}
+
+/// The toast for a query that finished while another tab was in front, and
+/// whether it succeeded. The error itself is in the tab.
+pub fn background_run_message(
+    title: &str,
+    outcome: &Result<dbhive_core::drivers::QueryResult, String>,
+) -> (String, bool) {
+    match outcome {
+        Ok(r) => {
+            let done = match (r.rows_affected, r.rows.len()) {
+                (Some(1), 0) => "1 row changed".to_string(),
+                (Some(n), 0) => format!("{} rows changed", crate::format::thousands(n as usize)),
+                (_, 1) => "1 row".to_string(),
+                (_, n) => format!("{} rows", crate::format::thousands(n)),
+            };
+            (format!("{title} finished: {done}"), true)
+        }
+        Err(_) => (format!("{title} failed. Open the tab to see why."), false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_and_background_messages_count_correctly() {
+        assert_eq!(refreshed_message(0), "Refreshed: no tables");
+        assert_eq!(refreshed_message(1), "Refreshed: 1 table");
+        assert_eq!(refreshed_message(1200), "Refreshed: 1,200 tables");
+        let result = |rows: usize, affected| {
+            Ok(dbhive_core::drivers::QueryResult {
+                columns: vec!["a".into()],
+                rows: vec![vec![serde_json::Value::Null]; rows],
+                rows_affected: affected,
+            })
+        };
+        let text = |r| background_run_message("Query 2", &r);
+        assert_eq!(text(result(1, None)).0, "Query 2 finished: 1 row");
+        assert_eq!(text(result(24, None)).0, "Query 2 finished: 24 rows");
+        assert_eq!(
+            text(result(0, Some(1))).0,
+            "Query 2 finished: 1 row changed"
+        );
+        assert_eq!(
+            text(result(0, Some(3))).0,
+            "Query 2 finished: 3 rows changed"
+        );
+        let (failed, ok) = text(Err("boom".into()));
+        assert!(!ok && !failed.contains("boom"));
+    }
 
     fn profile(id: &str, name: &str, last: Option<i64>) -> ConnectionProfile {
         let mut p = ConnectionProfile::new(

@@ -197,8 +197,10 @@ fn view_modes_error_state_and_export_on_a_real_database() {
                     p.ends_with(".csv") && p.contains(&format!("query_results_{today}")),
                     "the default path should be dated and end in .csv, got {p}"
                 );
-                expect!(!g.get_export_replaces(), "a new name does not replace anything");
+                // Checked on a path of the test's own: the default one is in the
+                // real Downloads folder, where today's export may exist.
                 set_path(&out("results.csv"));
+                expect!(!g.get_export_replaces(), "a new name does not replace anything");
                 g.invoke_export_run();
                 step2.set(6);
             }
