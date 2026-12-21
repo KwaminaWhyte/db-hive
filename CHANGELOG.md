@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.23.1
+
+- A new SSH server's key is shown (type and SHA256 fingerprint) and must be
+  accepted before it is trusted. Before, it was trusted silently on first
+  connection. Hosts already trusted stay trusted; a changed key is still
+  refused. Test in the connection editor and Reconnect do not ask: they say
+  to connect once from the connections list to approve the key.
+- The schema tree draws only the rows on screen, so a schema with thousands
+  of tables no longer slows the sidebar.
+- The database picker becomes a search box when a server has more than 8
+  databases. Enter takes the first match.
+- Open tabs and window positions are saved on a background thread, in order,
+  and flushed on quit.
+- Clicking outside a confirmation counts as Cancel.
+- Removed two layouts whose size depended on itself (connections screen,
+  assistant dock), which Slint warns can panic.
+
 ## 0.23.0
 
 Security

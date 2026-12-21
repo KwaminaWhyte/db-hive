@@ -28,6 +28,8 @@ fn tab_titles(w: &AppWindow) -> Vec<String> {
 }
 
 fn saved(dir: &std::path::Path) -> String {
+    // Saves are written on a background thread; wait for them.
+    dbhive_slint::store_writer::flush();
     std::fs::read_to_string(dir.join("workspace_tabs.json")).unwrap_or_default()
 }
 

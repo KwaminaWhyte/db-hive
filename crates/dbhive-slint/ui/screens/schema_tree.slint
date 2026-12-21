@@ -6,8 +6,8 @@
 // expanded into rows, applies the filter and runs the keyboard rules. This
 // file draws the rows and reports intents through `TreeState`.
 
-import { ScrollView } from "std-widgets.slint";
-import { Theme, Icons, Tone, ButtonVariant, Button, TextField, Divider, VDivider, Banner, EmptyState, Icon, Popover, CheckBox, CodeBlock, ListRow, SectionLabel, TreeNode, TreeRowKind, TreeRowView, TreeCodeView, CtxItem, CtxMenu, Dropdown } from "../kit/kit.slint";
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme, Icons, Tone, ButtonVariant, Button, TextField, Divider, VDivider, Banner, EmptyState, Icon, Popover, CheckBox, CodeBlock, ListRow, SectionLabel, TreeNode, TreeRowKind, TreeRowView, TreeCodeView, CtxItem, CtxMenu, Dropdown, SearchDropdown } from "../kit/kit.slint";
 
 export enum TreeStatus { populated, empty, no-matches, loading, error }
 
@@ -119,6 +119,11 @@ export global TreeState {
     in property <[string]> databases;
     in property <string> database;
     callback database-picked(int);
+    // Long lists get a searchable picker: what was typed, and what matches.
+    in-out property <string> database-query;
+    in property <[string]> database-matches;
+    callback database-query-edited(string);
+    callback database-chosen(string);
 
     callback clicked(int);
     callback double-clicked(int);
@@ -216,7 +221,19 @@ export component SchemaTreePanel inherits Rectangle {
 
         // Which database the tree shows. Picking another switches to it, a
         // deliberate two-step act, unlike a tree row that switched on a click.
-        if TreeState.databases.length > 1: Dropdown {
+        if TreeState.databases.length > 8: SearchDropdown {
+            value: TreeState.database;
+            matches: TreeState.database-matches;
+            placeholder: "Search databases";
+            empty-text: "No database matches";
+            query <=> TreeState.database-query;
+            accessible-role: combobox;
+            accessible-label: "Database";
+            query-edited(t) => { TreeState.database-query-edited(t); }
+            selected(name) => { TreeState.database-chosen(name); }
+        }
+
+        if TreeState.databases.length > 1 && TreeState.databases.length <= 8: Dropdown {
             value: TreeState.database;
             options: TreeState.databases;
             accessible-role: combobox;
@@ -255,11 +272,14 @@ export component SchemaTreePanel inherits Rectangle {
                     return reject;
                 }
 
-                list := ScrollView {
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 2px;
-                        for n[i] in TreeState.rows: TreeRowView {
+                // Only the rows on screen exist as elements, so a schema with
+                // thousands of tables costs what one screenful costs.
+                list := ListView {
+                    for n[i] in TreeState.rows: Rectangle {
+                        height: root.pitch;
+                        TreeRowView {
+                            y: 0;
+                            height: parent.height - 2px;
                             node: n;
                             cursor: i == TreeState.cursor;
                             ring: scope.has-focus;
@@ -294,35 +314,37 @@ export component SchemaTreePanel inherits Rectangle {
                                 }
                             }
                         }
-
-                        if TreeState.status == TreeStatus.empty: EmptyState {
-                            height: 200px;
-                            icon: Icons.table;
-                            title: "No tables";
-                            message: "This schema has no tables yet.";
-                            Button {
-                                text: "Create Table";
-                                variant: ButtonVariant.primary;
-                                has-icon: true;
-                                icon: Icons.plus;
-                                enabled: TreeState.can-create;
-                                clicked => { TreeState.create-table(); }
-                            }
-                        }
-
-                        if TreeState.status == TreeStatus.no-matches: EmptyState {
-                            height: 200px;
-                            icon: Icons.search;
-                            title: "No matches";
-                            message: "Nothing here matches \"" + TreeState.filter + "\".";
-                            Button {
-                                text: "Clear search";
-                                has-icon: true;
-                                icon: Icons.x;
-                                clicked => { TreeState.clear-filter(); }
-                            }
-                        }
                     }
+                }
+            }
+
+            if TreeState.status == TreeStatus.empty: EmptyState {
+                y: 0;
+                height: 200px;
+                icon: Icons.table;
+                title: "No tables";
+                message: "This schema has no tables yet.";
+                Button {
+                    text: "Create Table";
+                    variant: ButtonVariant.primary;
+                    has-icon: true;
+                    icon: Icons.plus;
+                    enabled: TreeState.can-create;
+                    clicked => { TreeState.create-table(); }
+                }
+            }
+
+            if TreeState.status == TreeStatus.no-matches: EmptyState {
+                y: 0;
+                height: 200px;
+                icon: Icons.search;
+                title: "No matches";
+                message: "Nothing here matches \"" + TreeState.filter + "\".";
+                Button {
+                    text: "Clear search";
+                    has-icon: true;
+                    icon: Icons.x;
+                    clicked => { TreeState.clear-filter(); }
                 }
             }
 
@@ -861,7 +883,9 @@ export component TreeRoutinesOverlay inherits Rectangle {
                             }
 
                             if TreeState.routines-status == TreeStatus.no-matches: EmptyState {
-                                icon: Icons.search;
+                y: 0;
+                height: 200px;
+                icon: Icons.search;
                                 title: "No matches";
                                 message: "No routine matches \"" + TreeState.routines-filter + "\".";
                                 Button {

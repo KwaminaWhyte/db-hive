@@ -831,6 +831,128 @@ export component Dropdown inherits Rectangle {
     }
 }
 
+// A picker for a list too long to scan: the same face as Dropdown, but it
+// opens a panel with a search field over the matches. The caller filters
+// (`matches` is what to show for `query`) and gets the chosen label back.
+export component SearchDropdown inherits Rectangle {
+    in property <string> value;
+    in property <[string]> matches;
+    in property <string> placeholder: "Search";
+    in property <string> empty-text: "No matches";
+    in-out property <string> query;
+    callback query-edited(string);
+    callback selected(string);
+
+    min-height: 32px;
+    background: Theme.card;
+    border-radius: Theme.radius-control;
+    border-width: 1px;
+    border-color: area.has-hover || self.open ? Theme.border-strong : Theme.border;
+    property <bool> open: false;
+    // Rows shown before the list scrolls.
+    property <int> shown: min(8, max(1, root.matches.length));
+
+    public function show() {
+        root.query = "";
+        root.query-edited("");
+        root.open = true;
+        panel.show();
+    }
+
+    function pick(label: string) {
+        root.open = false;
+        panel.close();
+        root.selected(label);
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.show(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
+        Text {
+            text: root.value;
+            color: Theme.foreground;
+            font-size: Theme.size-body;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.chevron-down; tint: Theme.dim-foreground; width: 13px; height: 13px; }
+        }
+    }
+
+    panel := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: 32px + 8px + 8px + 4px + root.shown * 28px;
+        close-policy: close-on-click-outside;
+
+        Popover {
+            border-radius: Theme.radius-card;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 6px;
+            // The panel's contents are created each time it opens: type
+            // straight away.
+            init => { search.focus-input(); }
+            VerticalLayout {
+                padding: 8px;
+                spacing: 4px;
+                search := TextField {
+                    has-icon: true;
+                    icon: Icons.search;
+                    placeholder: root.placeholder;
+                    text <=> root.query;
+                    edited(t) => { root.query-edited(t); }
+                    // Enter takes the best match.
+                    accepted => {
+                        if (root.matches.length > 0) {
+                            root.pick(root.matches[0]);
+                        }
+                    }
+                }
+                if root.matches.length == 0: Text {
+                    height: 28px;
+                    text: root.empty-text;
+                    color: Theme.muted-foreground;
+                    font-size: Theme.size-label;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if root.matches.length > 0: ListView {
+                    for m[i] in root.matches: Rectangle {
+                        height: 28px;
+                        border-radius: Theme.radius-control;
+                        background: item.has-hover ? Theme.hover
+                            : m == root.value ? Theme.primary-soft
+                            : transparent;
+                        item := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.pick(m); }
+                        }
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            text: m;
+                            color: Theme.foreground;
+                            font-size: Theme.size-body;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A labelled on/off switch, used for form flags like "favourite".
 export component Toggle inherits Rectangle {
     in property <string> text;

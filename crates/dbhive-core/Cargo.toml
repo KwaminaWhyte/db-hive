@@ -1,6 +1,6 @@
 [package]
 name = "dbhive-core"
-version = "0.23.0"
+version = "0.23.1"
 description = "UI-agnostic core of DB Hive: drivers, DDL, SSH, credentials, migrations, AI"
 edition = "2021"
 

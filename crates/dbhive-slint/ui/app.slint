@@ -321,6 +321,8 @@ export component AppWindow inherits Window {
     in property <string> confirm-title;
     in property <string> confirm-message;
     in property <string> confirm-label: "Delete";
+    // False for a question that destroys nothing (trusting a host key).
+    in property <bool> confirm-danger: true;
     callback confirm-accepted;
     callback confirm-cancelled;
 
@@ -840,7 +842,11 @@ export component AppWindow inherits Window {
             // only closes through its own Cancel button.
             clicked => {
                 root.show-about = false;
-                root.show-confirm = false;
+                // Dismissing is declining: tell Rust so no action stays pending.
+                if (root.show-confirm) {
+                    root.show-confirm = false;
+                    root.confirm-cancelled();
+                }
                 if (root.show-palette) {
                     root.palette-close();
                 }
@@ -922,6 +928,7 @@ export component AppWindow inherits Window {
                     title: root.confirm-title;
                     message: root.confirm-message;
                     confirm-label: root.confirm-label;
+                    tone: root.confirm-danger ? Tone.danger : Tone.accent;
                     confirm => {
                         root.show-confirm = false;
                         root.confirm-accepted();

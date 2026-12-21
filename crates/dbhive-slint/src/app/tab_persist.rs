@@ -10,6 +10,12 @@
 //! Saving stays off until the restore attempt has finished, so the blank
 //! start-up tab can never overwrite what was saved.
 //!
+//! What to save is decided here, on the UI thread, because it reads the
+//! session. Putting it on disk is `crate::store_writer`'s job: one thread, in
+//! order, keeping only the newest pending value per workspace. A read waits
+//! for pending writes first, so it can never see a value older than the last
+//! one saved.
+//!
 //! A child module of `app` so it can reach the controller's private state.
 
 use std::rc::Rc;
@@ -21,7 +27,7 @@ use dbhive_ui_model::workspace_tabs::Tabs;
 use slint::{Timer, TimerMode};
 
 use super::Ctx;
-use crate::AppWindow;
+use crate::{store_writer, AppWindow};
 
 const STORE: &str = "workspace_tabs.json";
 const SAVE_EVERY: Duration = Duration::from_millis(1000);
@@ -142,9 +148,14 @@ impl Ctx {
             }
             (p.key.clone(), now)
         };
-        if write(&key, &now) {
-            self.session.borrow_mut().tab_persist.last = Some(now);
-        }
+        // Queued, not written: the disk is the writer thread's business.
+        // A write that fails says so on stderr and is not repeated until
+        // the tabs change again.
+        let (slot, snapshot) = (format!("{STORE}:{key}"), now.clone());
+        store_writer::submit(&slot, move || {
+            write(&key, &snapshot);
+        });
+        self.session.borrow_mut().tab_persist.last = Some(now);
     }
 
     /// Save one last time, before the workspace's state is thrown away.
@@ -158,6 +169,9 @@ impl Ctx {
 /// be read is the same as nothing saved: restoring tabs is a convenience and
 /// must never keep a connection from opening.
 fn read(key: &str) -> Option<SavedWorkspace> {
+    // A save queued a moment ago (the workspace was just left) must be on
+    // disk before it is read back. Nothing is queued in the usual case.
+    store_writer::flush();
     let store = match JsonStore::open(STORE) {
         Ok(s) => s,
         Err(e) => {
@@ -169,7 +183,9 @@ fn read(key: &str) -> Option<SavedWorkspace> {
 }
 
 /// Store `tabs` under `key`, or remove the entry when there is nothing worth
-/// keeping. Returns whether the store was updated.
+/// keeping. Returns whether the store was updated. Runs on the writer thread:
+/// it reads the store, changes one entry and writes it back, and the writer
+/// runs one such step at a time.
 fn write(key: &str, tabs: &SavedWorkspace) -> bool {
     let mut store = match JsonStore::open(STORE) {
         Ok(s) => s,

@@ -29,5 +29,6 @@ pub mod runtime;
 pub mod schema_tree_view;
 pub mod settings_view;
 pub mod sql_highlight;
+pub mod store_writer;
 pub mod table_dialog_view;
 pub mod workspace_model;

@@ -24,7 +24,7 @@ pub use ddl::{
     DdlResult, DropTableDefinition, ForeignKeyAction, ForeignKeyConstraint, IndexDefinition,
     IndexType, TableDefinition, UniqueConstraint,
 };
-pub use error::DbError;
+pub use error::{DbError, UnknownHostKey};
 pub use history::{QueryHistory, QuerySnippet};
 pub use metadata::{
     ColumnInfo, DatabaseInfo, ForeignKeyInfo, IndexInfo, SchemaInfo, TableInfo, TableSchema,

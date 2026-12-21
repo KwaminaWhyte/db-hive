@@ -4,14 +4,14 @@
 //! It supports both password and key-based authentication and manages tunnel lifecycle.
 
 use crate::models::connection::{SshAuthMethod, SshConfig};
-use crate::models::DbError;
+use crate::models::{DbError, UnknownHostKey};
 use async_trait::async_trait;
 use russh::client;
 use russh_keys::key;
 use russh_keys::key::PublicKey;
 use std::collections::HashMap;
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -31,15 +31,19 @@ struct TunnelInfo {
 
 /// SSH client handler
 ///
-/// Verifies the server's host key on a trust-on-first-use basis: the key
-/// fingerprint is recorded the first time we connect to a host, and any
-/// later connection presenting a different key is rejected.
+/// Verifies the server's host key against the known hosts store. A key that
+/// matches the stored fingerprint is accepted. A key for a host that has no
+/// entry is refused and reported, so the user can be asked; nothing is stored
+/// until they accept (see [`trust_host_key`]). A key that differs from the
+/// stored one is refused.
 struct SshClientHandler {
-    /// "host:port" of the SSH server being connected to
-    server_addr: String,
-    /// Set to a human-readable reason when the host key is rejected,
-    /// so `create_tunnel` can surface a useful error to the user
-    rejection_reason: Arc<StdMutex<Option<String>>>,
+    /// The SSH server's host, as written in the profile
+    host: String,
+    /// The SSH server's port
+    port: u16,
+    /// Set when the host key is refused, so `create_tunnel` can return a
+    /// useful error instead of russh's generic one
+    rejection: Arc<StdMutex<Option<DbError>>>,
 }
 
 #[async_trait]
@@ -50,42 +54,107 @@ impl client::Handler for SshClientHandler {
         &mut self,
         server_public_key: &key::PublicKey,
     ) -> Result<bool, Self::Error> {
-        match verify_host_key(&self.server_addr, server_public_key) {
+        match verify_host_key(&self.host, self.port, server_public_key) {
             Ok(()) => Ok(true),
-            Err(reason) => {
-                eprintln!("SSH host key verification failed: {}", reason);
-                *self.rejection_reason.lock().unwrap() = Some(reason);
+            Err(error) => {
+                // An unknown key is a question for the user, not a failure
+                // worth a log line.
+                if error.unknown_host_key().is_none() {
+                    eprintln!("SSH host key verification failed: {}", error);
+                }
+                *self.rejection.lock().unwrap() = Some(error);
                 Ok(false)
             }
         }
     }
 }
 
-/// Path to the JSON file mapping "host:port" to trusted key fingerprints
+/// File name of the known hosts store.
+const KNOWN_HOSTS_FILE: &str = "ssh_known_hosts.json";
+
+/// Path to the JSON file mapping "host:port" to trusted key fingerprints.
+///
+/// `DBHIVE_DATA_DIR`, when set, moves it under that directory like every
+/// other store, so a test or a scratch profile never reads or writes the
+/// user's real known hosts.
 fn known_hosts_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join("db-hive").join("ssh_known_hosts.json"))
+    match std::env::var_os(crate::storage::DATA_DIR_ENV) {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir).join(KNOWN_HOSTS_FILE)),
+        _ => dirs::data_dir().map(|d| d.join("db-hive").join(KNOWN_HOSTS_FILE)),
+    }
 }
 
-/// Verify a server host key against the stored fingerprint (TOFU)
+/// The key the known hosts store files a server under.
+fn known_hosts_key(host: &str, port: u16) -> String {
+    format!("{}:{}", host, port)
+}
+
+/// What to do with a host key, given what the store holds for that host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostKeyDecision {
+    /// The stored fingerprint matches: carry on.
+    Trusted,
+    /// Nothing is stored for this host: ask the user before trusting it.
+    Unknown,
+    /// A different fingerprint is stored: refuse.
+    Changed {
+        /// The fingerprint on record.
+        stored: String,
+    },
+}
+
+/// Decide whether a presented fingerprint is acceptable. Pure: no file, no
+/// network.
+pub fn decide_host_key(stored: Option<&str>, presented: &str) -> HostKeyDecision {
+    match stored {
+        Some(stored) if stored == presented => HostKeyDecision::Trusted,
+        Some(stored) => HostKeyDecision::Changed {
+            stored: stored.to_string(),
+        },
+        None => HostKeyDecision::Unknown,
+    }
+}
+
+fn read_known_hosts(path: &Path) -> Result<HashMap<String, String>, DbError> {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => serde_json::from_str(&contents).map_err(|e| {
+            DbError::ConnectionError(format!(
+                "Corrupt SSH known hosts file at {}: {}",
+                path.display(),
+                e
+            ))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+        Err(e) => Err(DbError::ConnectionError(format!(
+            "Cannot read SSH known hosts file: {}",
+            e
+        ))),
+    }
+}
+
+fn locate_known_hosts() -> Result<PathBuf, DbError> {
+    known_hosts_path().ok_or_else(|| {
+        DbError::ConnectionError("Cannot locate application data directory".to_string())
+    })
+}
+
+/// Check a presented key against the known hosts file at `path`.
 ///
-/// Returns `Ok(())` if the key matches the stored fingerprint, or if this
-/// is the first connection to the host (in which case the fingerprint is
-/// recorded). Returns `Err(reason)` on mismatch or storage failure.
-fn verify_host_key(server_addr: &str, key: &PublicKey) -> Result<(), String> {
-    let fingerprint = key.fingerprint();
-    let path =
-        known_hosts_path().ok_or_else(|| "Cannot locate application data directory".to_string())?;
-
-    let mut hosts: HashMap<String, String> = match std::fs::read_to_string(&path) {
-        Ok(contents) => serde_json::from_str(&contents)
-            .map_err(|e| format!("Corrupt SSH known hosts file at {}: {}", path.display(), e))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-        Err(e) => return Err(format!("Cannot read SSH known hosts file: {}", e)),
-    };
-
-    match hosts.get(server_addr) {
-        Some(stored) if *stored == fingerprint => Ok(()),
-        Some(stored) => Err(format!(
+/// `Ok(())` only when the stored fingerprint matches. An unknown host yields
+/// [`DbError::UnknownHostKey`] and stores nothing; a changed key yields a
+/// `ConnectionError` that says so.
+fn check_host_key_at(
+    path: &Path,
+    host: &str,
+    port: u16,
+    key_type: &str,
+    fingerprint: &str,
+) -> Result<(), DbError> {
+    let hosts = read_known_hosts(path)?;
+    let server_addr = known_hosts_key(host, port);
+    match decide_host_key(hosts.get(&server_addr).map(String::as_str), fingerprint) {
+        HostKeyDecision::Trusted => Ok(()),
+        HostKeyDecision::Changed { stored } => Err(DbError::ConnectionError(format!(
             "Host key for {} has CHANGED (stored fingerprint {}, server presented {}). \
              This may indicate a man-in-the-middle attack. If the server's key was \
              legitimately rotated, remove the entry for this host from {} and reconnect.",
@@ -93,21 +162,69 @@ fn verify_host_key(server_addr: &str, key: &PublicKey) -> Result<(), String> {
             stored,
             fingerprint,
             path.display()
-        )),
-        None => {
-            // First connection to this host: trust and record the key
-            hosts.insert(server_addr.to_string(), fingerprint);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("Cannot create data directory: {}", e))?;
-            }
-            let json = serde_json::to_string_pretty(&hosts)
-                .map_err(|e| format!("Cannot serialize SSH known hosts: {}", e))?;
-            std::fs::write(&path, json)
-                .map_err(|e| format!("Cannot write SSH known hosts file: {}", e))?;
-            Ok(())
-        }
+        ))),
+        HostKeyDecision::Unknown => Err(DbError::UnknownHostKey(UnknownHostKey {
+            host: host.to_string(),
+            port,
+            key_type: key_type.to_string(),
+            fingerprint: fingerprint.to_string(),
+        })),
     }
+}
+
+/// Verify a server host key against the known hosts store.
+fn verify_host_key(host: &str, port: u16, key: &PublicKey) -> Result<(), DbError> {
+    let path = locate_known_hosts()?;
+    check_host_key_at(&path, host, port, key.name(), &key.fingerprint())
+}
+
+/// Record `fingerprint` as the trusted key of `host:port` in the file at
+/// `path`.
+///
+/// Refuses to replace a different fingerprint already on record: approving a
+/// new host must never be a way to wave through a changed key.
+fn trust_host_key_at(path: &Path, host: &str, port: u16, fingerprint: &str) -> Result<(), DbError> {
+    let fingerprint = fingerprint.trim();
+    if host.trim().is_empty() || fingerprint.is_empty() {
+        return Err(DbError::InvalidInput(
+            "A host and a key fingerprint are required to trust an SSH host key".to_string(),
+        ));
+    }
+    let mut hosts = read_known_hosts(path)?;
+    let server_addr = known_hosts_key(host, port);
+    match decide_host_key(hosts.get(&server_addr).map(String::as_str), fingerprint) {
+        HostKeyDecision::Trusted => return Ok(()),
+        HostKeyDecision::Changed { stored } => {
+            return Err(DbError::ConnectionError(format!(
+                "A different host key is already trusted for {} (stored fingerprint {}). \
+                 If the server's key was legitimately rotated, remove the entry for this \
+                 host from {} and reconnect.",
+                server_addr,
+                stored,
+                path.display()
+            )))
+        }
+        HostKeyDecision::Unknown => {}
+    }
+    hosts.insert(server_addr, fingerprint.to_string());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            DbError::ConnectionError(format!("Cannot create data directory: {}", e))
+        })?;
+    }
+    let json = serde_json::to_string_pretty(&hosts).map_err(|e| {
+        DbError::ConnectionError(format!("Cannot serialize SSH known hosts: {}", e))
+    })?;
+    std::fs::write(path, json)
+        .map_err(|e| DbError::ConnectionError(format!("Cannot write SSH known hosts file: {}", e)))
+}
+
+/// Record an SSH server's host key as trusted, after the user approved it.
+///
+/// `fingerprint` is the value carried by [`DbError::UnknownHostKey`]. Blocking
+/// file I/O: call it off the UI thread.
+pub fn trust_host_key(host: &str, port: u16, fingerprint: &str) -> Result<(), DbError> {
+    trust_host_key_at(&locate_known_hosts()?, host, port, fingerprint)
 }
 
 /// SSH Tunnel Manager
@@ -170,21 +287,21 @@ impl SshTunnelManager {
         // Create SSH client configuration
         let ssh_config = Arc::new(client::Config::default());
         let ssh_addr = format!("{}:{}", config.host, config.port);
-        let rejection_reason: Arc<StdMutex<Option<String>>> = Arc::new(StdMutex::new(None));
+        let rejection: Arc<StdMutex<Option<DbError>>> = Arc::new(StdMutex::new(None));
         let sh = SshClientHandler {
-            server_addr: ssh_addr.clone(),
-            rejection_reason: rejection_reason.clone(),
+            host: config.host.clone(),
+            port: config.port,
+            rejection: rejection.clone(),
         };
 
         // Connect to SSH server (host key is verified by the handler)
         let mut session = match client::connect(ssh_config, &ssh_addr, sh).await {
             Ok(session) => session,
             Err(e) => {
-                // Prefer the host key rejection reason over russh's generic error
-                let reason = rejection_reason.lock().unwrap().take();
-                return Err(DbError::ConnectionError(match reason {
-                    Some(r) => r,
-                    None => format!("SSH connection failed: {}", e),
+                // Prefer the host key rejection over russh's generic error
+                let rejected = rejection.lock().unwrap().take();
+                return Err(rejected.unwrap_or_else(|| {
+                    DbError::ConnectionError(format!("SSH connection failed: {}", e))
                 }));
             }
         };
@@ -419,5 +536,112 @@ impl SshTunnelManager {
     pub async fn get_local_port(&self, connection_id: &str) -> Option<u16> {
         let tunnels = self.tunnels.lock().await;
         tunnels.get(connection_id).map(|t| t.local_port)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dbhive-core-hostkey-{}-{}",
+            name,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("nested").join(KNOWN_HOSTS_FILE)
+    }
+
+    #[test]
+    fn decision_covers_unknown_matching_and_changed() {
+        assert_eq!(decide_host_key(None, "fp-a"), HostKeyDecision::Unknown);
+        assert_eq!(
+            decide_host_key(Some("fp-a"), "fp-a"),
+            HostKeyDecision::Trusted
+        );
+        assert_eq!(
+            decide_host_key(Some("fp-a"), "fp-b"),
+            HostKeyDecision::Changed {
+                stored: "fp-a".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_host_is_reported_and_nothing_is_stored() {
+        let path = scratch("unknown");
+        let err = check_host_key_at(&path, "bastion", 22, "ssh-ed25519", "fp-a").unwrap_err();
+        assert_eq!(
+            err.unknown_host_key(),
+            Some(&UnknownHostKey {
+                host: "bastion".to_string(),
+                port: 22,
+                key_type: "ssh-ed25519".to_string(),
+                fingerprint: "fp-a".to_string(),
+            })
+        );
+        assert!(!path.exists(), "asking must not write the store");
+        // Asking twice is still a question, never silent trust.
+        assert!(
+            check_host_key_at(&path, "bastion", 22, "ssh-ed25519", "fp-a")
+                .unwrap_err()
+                .unknown_host_key()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_trusted_key_matches_and_a_changed_one_is_refused() {
+        let path = scratch("trusted");
+        trust_host_key_at(&path, "bastion", 22, "fp-a").unwrap();
+        assert!(check_host_key_at(&path, "bastion", 22, "ssh-ed25519", "fp-a").is_ok());
+
+        let err = check_host_key_at(&path, "bastion", 22, "ssh-ed25519", "fp-b").unwrap_err();
+        assert!(err.unknown_host_key().is_none(), "changed is not unknown");
+        let text = err.to_string();
+        assert!(text.contains("has CHANGED"), "{text}");
+        assert!(text.contains("fp-a") && text.contains("fp-b"), "{text}");
+
+        // The same host on another port is a different server.
+        assert!(
+            check_host_key_at(&path, "bastion", 2222, "ssh-ed25519", "fp-a")
+                .unwrap_err()
+                .unknown_host_key()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn trusting_keeps_the_file_format_and_never_replaces_a_key() {
+        let path = scratch("format");
+        trust_host_key_at(&path, "bastion", 22, "fp-a").unwrap();
+        trust_host_key_at(&path, "other", 2222, "fp-c").unwrap();
+        // Trusting the same key again is a no-op.
+        trust_host_key_at(&path, "bastion", 22, "fp-a").unwrap();
+
+        let stored: HashMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored["bastion:22"], "fp-a");
+        assert_eq!(stored["other:2222"], "fp-c");
+
+        let err = trust_host_key_at(&path, "bastion", 22, "fp-b").unwrap_err();
+        assert!(err.to_string().contains("already trusted"), "{err}");
+        assert!(check_host_key_at(&path, "bastion", 22, "ssh-ed25519", "fp-a").is_ok());
+
+        assert!(trust_host_key_at(&path, "", 22, "fp-a").is_err());
+        assert!(trust_host_key_at(&path, "bastion", 22, "  ").is_err());
+    }
+
+    #[test]
+    fn a_corrupt_store_is_an_error_not_an_empty_store() {
+        let path = scratch("corrupt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        let err = check_host_key_at(&path, "bastion", 22, "ssh-ed25519", "fp-a").unwrap_err();
+        assert!(err.unknown_host_key().is_none());
+        assert!(err.to_string().contains("Corrupt SSH known hosts"), "{err}");
+        assert!(trust_host_key_at(&path, "bastion", 22, "fp-a").is_err());
     }
 }

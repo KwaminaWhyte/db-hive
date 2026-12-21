@@ -2,7 +2,7 @@
 
 > A database client that is one native Rust binary. No WebView, no Node, no bundler.
 
-![Version](https://img.shields.io/badge/version-0.23.0-blue)
+![Version](https://img.shields.io/badge/version-0.23.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 
@@ -243,8 +243,6 @@ built, what was verified and what is still open.
   driver can yet be told to trust one specific self-signed certificate.
 - SQL Server, MongoDB and Turso, and TLS on SQL Server and MongoDB, have not
   been run against a live server.
-- A new SSH host's key is accepted on first connection without asking; a
-  changed key is refused.
 - Charts draw one series; there is no Pie chart or PNG export yet.
 - Foreign keys in the schema designer are set with dropdowns, not by dragging.
 - Switching database closes that database's open table tabs; query tabs stay.

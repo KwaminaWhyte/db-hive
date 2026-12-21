@@ -11,7 +11,9 @@
 //! label: `main` for the first window, `window-2`, `window-3` and so on for
 //! the rest (see `dbhive_ui_model::window_state`). The file is written only
 //! when a polled geometry actually changed, and once more when a window
-//! closes.
+//! closes. The write itself runs on `crate::store_writer`'s thread, never on
+//! the UI thread; closing the last window and leaving the event loop both
+//! wait for it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,7 +26,7 @@ use dbhive_ui_model::window_state::{WindowGeometry, WindowStates, MAIN_LABEL};
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 
 use super::{build_window, install_panic_hook, unregister_ctx, Ctx, WindowOptions};
-use crate::{AppWindow, ShellState};
+use crate::{store_writer, AppWindow, ShellState};
 
 const STORE_FILE: &str = "window-state.json";
 const STORE_KEY: &str = "windows";
@@ -79,9 +81,14 @@ impl Saved {
             return;
         };
         store.set(STORE_KEY, states.to_json());
-        if let Err(e) = store.save() {
-            eprintln!("dbhive: could not save {}: {}", STORE_FILE, e);
-        }
+        // The whole store as it is now, handed to the writer thread. A
+        // snapshot still waiting there is replaced by this newer one.
+        let snapshot = store.clone();
+        store_writer::submit(STORE_FILE, move || {
+            if let Err(e) = snapshot.save() {
+                eprintln!("dbhive: could not save {}: {}", STORE_FILE, e);
+            }
+        });
     }
 }
 
@@ -130,6 +137,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         record(&label, &window);
     }
     with_saved(|saved| saved.persist());
+    // Nothing queued may be lost: wait for the writer before the process
+    // ends.
+    store_writer::flush();
     result
 }
 
@@ -205,6 +215,8 @@ pub fn close_window(ui: u64) {
     WINDOWS.with(|w| w.borrow_mut().retain(|o| o.ui != ui));
     unregister_ctx(ui);
     if WINDOWS.with(|w| w.borrow().is_empty()) {
+        // The app is about to end: every queued save reaches the disk first.
+        store_writer::flush();
         let _ = slint::quit_event_loop();
     }
 }

@@ -1202,8 +1202,42 @@ pub fn insert_dropped_name(text: &str, caret: i64, name: &str) -> (String, usize
     (out, caret)
 }
 
+/// The picker entries that match what was typed, for a list too long to
+/// scan: names that start with the query first, then names that contain it,
+/// each group in its original order. Case is ignored. An empty query keeps
+/// everything.
+pub fn filter_choices(choices: &[String], query: &str) -> Vec<String> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return choices.to_vec();
+    }
+    let lower: Vec<String> = choices.iter().map(|c| c.to_lowercase()).collect();
+    let starts = (0..choices.len()).filter(|&i| lower[i].starts_with(&q));
+    let contains =
+        (0..choices.len()).filter(|&i| !lower[i].starts_with(&q) && lower[i].contains(&q));
+    starts.chain(contains).map(|i| choices[i].clone()).collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn picker_search_puts_prefix_matches_first_and_ignores_case() {
+        let all: Vec<String> = ["postgres", "app_prod", "shop", "Production", "myapp"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(super::filter_choices(&all, "  "), all);
+        assert_eq!(
+            super::filter_choices(&all, "PRO"),
+            vec!["Production".to_string(), "app_prod".to_string()]
+        );
+        assert_eq!(
+            super::filter_choices(&all, "app"),
+            vec!["app_prod".to_string(), "myapp".to_string()]
+        );
+        assert!(super::filter_choices(&all, "zzz").is_empty());
+    }
+
     use super::*;
 
     fn table(name: &str, kind: &str, rows: Option<u64>) -> TableInfo {

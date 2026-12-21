@@ -228,11 +228,22 @@ export component ConnectionsScreen inherits Rectangle {
 
     background: Theme.background;
 
-    HorizontalLayout {
-        spacing: 0;
+    // The brand pane appears only in a wide window. Both halves are placed
+    // by hand: in a layout, a pane that exists only above some width makes
+    // the screen's minimum width depend on its own width.
+    property <length> side: root.width >= 860px ? min(420px, max(300px, root.width * 0.32)) : 0px;
+    min-width: 480px;
 
-        if root.width >= 860px: Rectangle {
-            width: min(420px, max(300px, root.width * 0.32));
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+
+        if root.side > 0: Rectangle {
+            x: 0;
+            height: parent.height;
+            width: root.side;
             background: Theme.sidebar;
 
             if ConnectionsState.recent.length == 0: BrandMark {
@@ -280,7 +291,9 @@ export component ConnectionsScreen inherits Rectangle {
         }
 
         VerticalLayout {
-            horizontal-stretch: 1;
+            x: root.side;
+            width: parent.width - root.side;
+            height: parent.height;
             padding-left: 32px;
             padding-right: 32px;
             padding-top: 28px;

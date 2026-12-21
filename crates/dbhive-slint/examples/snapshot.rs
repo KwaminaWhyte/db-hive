@@ -96,6 +96,41 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                         .map(slint::SharedString::from)
                         .collect::<Vec<_>>(),
                 )));
+                // A server with many databases: the picker becomes a search.
+                if name == "workspace-dbsearch" {
+                    let all: Vec<String> = [
+                        "app",
+                        "analytics",
+                        "billing",
+                        "crm",
+                        "inventory",
+                        "legacy_prod",
+                        "production",
+                        "product_catalog",
+                        "reports",
+                        "sandbox",
+                        "staging",
+                        "warehouse",
+                        "postgres",
+                        "template1",
+                    ]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect();
+                    let model = |v: Vec<String>| {
+                        slint::ModelRc::new(slint::VecModel::from(
+                            v.into_iter()
+                                .map(slint::SharedString::from)
+                                .collect::<Vec<_>>(),
+                        ))
+                    };
+                    t.set_databases(model(all.clone()));
+                    schema_click(&c, 120.0, 188.0);
+                    t.set_database_query("pro".into());
+                    t.set_database_matches(model(dbhive_ui_model::schema_tree::filter_choices(
+                        &all, "pro",
+                    )));
+                }
             }
 
             let mut names = vec!["customers", "orders", "order_items", "products", "refunds"];
@@ -597,6 +632,23 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                 }
             }
             c.show().unwrap();
+            Box::new(c)
+        }
+        "confirm-host-key" => {
+            let c = AppWindow::new().expect("AppWindow");
+            let prompt = dbhive_ui_model::host_key_prompt::HostKeyPrompt::new(
+                &dbhive_core::models::UnknownHostKey {
+                    host: "bastion.example.com".into(),
+                    port: 22,
+                    key_type: "ssh-ed25519".into(),
+                    fingerprint: "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8".into(),
+                },
+            );
+            c.set_confirm_title(prompt.title().into());
+            c.set_confirm_message(prompt.message().into());
+            c.set_confirm_label(prompt.accept_label().into());
+            c.set_confirm_danger(false);
+            c.set_show_confirm(true);
             Box::new(c)
         }
         "confirm" => {

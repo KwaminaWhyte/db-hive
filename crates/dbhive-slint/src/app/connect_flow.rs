@@ -22,7 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dbhive_core::credentials::CredentialManager;
-use dbhive_core::models::ConnectionProfile;
+use dbhive_core::models::{ConnectionProfile, DbError};
 use dbhive_core::storage::JsonStore;
 use dbhive_ui_model::connect_flow::{
     is_connection_lost, needs_password, ConnectionLost, PasswordPrompt,
@@ -31,9 +31,10 @@ use dbhive_ui_model::connection_editor::password_label;
 use dbhive_ui_model::connection_folders::{self as folders, Entry};
 use dbhive_ui_model::file_pick::{self, PickRequest};
 use dbhive_ui_model::home_recent;
+use dbhive_ui_model::host_key_prompt::HostKeyPrompt;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use super::{with_ctx, Ctx};
+use super::{with_ctx, Ctx, PendingAction};
 use crate::connection_list::{self, EnvTone};
 use crate::file_dialog::{self, FilePicker};
 use crate::{
@@ -140,6 +141,26 @@ impl Default for FlowSession {
     }
 }
 
+/// A connect that stopped at an SSH host key nobody has approved yet: the
+/// question on screen, and what is needed to connect again once it is
+/// accepted.
+pub(super) struct PendingHostKey {
+    prompt: HostKeyPrompt,
+    profile_id: String,
+    /// What the failed attempt connected with. Never shown, never logged.
+    password: String,
+    /// "Remember" was unticked for this attempt.
+    forget: bool,
+    /// The recent query the connect was started for, if any.
+    pending_sql: Option<(String, String)>,
+}
+
+/// What the editor's Test button says when the SSH host key is not approved
+/// yet; `None` for any other error.
+pub(super) fn host_key_test_message(error: &DbError) -> Option<String> {
+    HostKeyPrompt::from_error(error).map(|p| p.test_blocked_message())
+}
+
 fn read_collapsed() -> HashSet<String> {
     let Ok(store) = JsonStore::open(FOLDER_STORE) else {
         return HashSet::new();
@@ -234,6 +255,109 @@ impl Ctx {
                 |_| {},
             );
         }
+    }
+
+    // -- SSH host key ------------------------------------------------------
+
+    /// A connect to `id` failed with `error`. When that is an SSH host key
+    /// nobody has approved yet, ask about it and return true: the caller
+    /// then treats the attempt as paused, not failed. Nothing is trusted
+    /// here.
+    pub(super) fn host_key_ask(&self, id: &str, password: String, error: &DbError) -> bool {
+        let Some(prompt) = HostKeyPrompt::from_error(error) else {
+            return false;
+        };
+        // The attempt's leftovers move into the pending question, so a
+        // dialog dismissed without an answer leaves nothing behind.
+        let (forget, pending_sql) = {
+            let s = self.session.borrow();
+            (
+                s.flow.forget_after_connect.contains(id),
+                s.flow.pending_sql.clone(),
+            )
+        };
+        self.connect_flow_finished(id, false);
+        let (title, message, label) = (prompt.title(), prompt.message(), prompt.accept_label());
+        {
+            let mut s = self.session.borrow_mut();
+            s.error.clear();
+            s.pending_delete = None;
+            s.pending_action = Some(PendingAction::TrustHostKey(PendingHostKey {
+                prompt,
+                profile_id: id.to_string(),
+                password,
+                forget,
+                pending_sql,
+            }));
+        }
+        self.show_confirm(&title, &message, &label);
+        if let Some(w) = self.window.upgrade() {
+            w.set_confirm_danger(false);
+        }
+        true
+    }
+
+    /// The host key was accepted: record it, then connect again exactly as
+    /// before. The server's key is checked against the record on that
+    /// attempt, so a key that changed in between is still refused.
+    pub(super) fn host_key_confirmed(self: &Rc<Self>, pending: PendingHostKey) {
+        {
+            let mut s = self.session.borrow_mut();
+            if s.connecting.is_some() || s.flow.checking.is_some() || s.flow.prompt.is_some() {
+                return;
+            }
+            // Shown as connecting while the key is written.
+            s.connecting = Some(pending.profile_id.clone());
+        }
+        self.refresh_connections();
+        let (host, port, fingerprint) = (
+            pending.prompt.host.clone(),
+            pending.prompt.port,
+            pending.prompt.fingerprint.clone(),
+        );
+        runtime::spawn(
+            self.ui_id,
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    dbhive_core::ssh::trust_host_key(&host, port, &fingerprint)
+                })
+                .await
+                .unwrap_or_else(|e| Err(DbError::InternalError(e.to_string())))
+            },
+            move |saved| {
+                with_ctx(|ctx| {
+                    ctx.session.borrow_mut().connecting = None;
+                    match saved {
+                        Ok(()) => {
+                            {
+                                let mut s = ctx.session.borrow_mut();
+                                if pending.forget {
+                                    s.flow
+                                        .forget_after_connect
+                                        .insert(pending.profile_id.clone());
+                                }
+                                s.flow.pending_sql = pending.pending_sql;
+                            }
+                            ctx.connect_with_password(pending.profile_id, pending.password);
+                        }
+                        Err(e) => {
+                            ctx.session.borrow_mut().error =
+                                format!("Could not save the SSH host key: {}", e);
+                            ctx.toast("Could not save the SSH host key", Tone::Danger);
+                            ctx.refresh_connections();
+                        }
+                    }
+                })
+            },
+        );
+    }
+
+    /// The host key was declined: not connected, and that is all. Nothing is
+    /// stored, and it is not shown as an error.
+    pub(super) fn host_key_declined(self: &Rc<Self>, pending: PendingHostKey) {
+        self.session.borrow_mut().error.clear();
+        self.refresh_connections();
+        self.toast(pending.prompt.declined_message(), Tone::Neutral);
     }
 
     // -- Password prompt -----------------------------------------------------
@@ -697,8 +821,13 @@ impl Ctx {
                         ctx.load_tables();
                     }
                     Err(e) => {
+                        // This overlay cannot ask about an unapproved SSH
+                        // host key; it says where to approve it.
+                        let message = HostKeyPrompt::from_error(&e)
+                            .map(|p| p.approve_first_message())
+                            .unwrap_or_else(|| e.to_string());
                         if let Some(l) = ctx.session.borrow_mut().flow.lost.as_mut() {
-                            l.reconnect_failed(&e.to_string());
+                            l.reconnect_failed(&message);
                         }
                         ctx.lost_project();
                     }

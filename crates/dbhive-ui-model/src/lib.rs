@@ -29,6 +29,7 @@ pub mod graph_layout;
 pub mod history;
 pub mod history_panel;
 pub mod home_recent;
+pub mod host_key_prompt;
 pub mod import_export;
 pub mod import_wizard;
 pub mod keymap;

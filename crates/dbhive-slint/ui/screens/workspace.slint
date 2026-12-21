@@ -620,8 +620,13 @@ export component WorkspaceScreen inherits VerticalLayout {
 
         // The assistant, beside the editor and results it works on. It sits
         // below the header, so the header keeps its full width.
+        // Sized by the layout, never from the window's width: a width read
+        // back from the window makes the window's minimum depend on itself.
         if AiState.visible: AiDock {
-            width: min(400px, root.width * 0.4);
+            horizontal-stretch: 0;
+            min-width: 280px;
+            preferred-width: 400px;
+            max-width: 400px;
         }
     }
 }

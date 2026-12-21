@@ -128,6 +128,8 @@ enum PendingAction {
     ApplyTableDialog,
     /// Uninstall a plugin.
     Plugins(plugins_glue::Pending),
+    /// Trust an SSH server's host key, then connect again.
+    TrustHostKey(connect_flow::PendingHostKey),
 }
 
 /// The new/edit connection dialog's state.
@@ -330,12 +332,23 @@ impl Ctx {
 
         let state = self.state.clone();
         let worker_id = id.clone();
+        // Kept for one retry, in case the SSH server's host key has to be
+        // approved first. Never shown, never logged.
+        let retry_password = password.clone();
         runtime::spawn(
             self.ui_id,
             async move { dbhive_core::service::connect(&state, worker_id, password, None).await },
             move |result| {
                 with_ctx(|ctx| {
                     ctx.session.borrow_mut().connecting = None;
+                    if let Err(e) = &result {
+                        // An SSH server seen for the first time: a question,
+                        // not a failure. Accepting connects again.
+                        if ctx.host_key_ask(&id, retry_password, e) {
+                            ctx.refresh_connections();
+                            return;
+                        }
+                    }
                     ctx.connect_flow_finished(&id, result.is_ok());
                     match result {
                         Ok(conn_id) => {
@@ -586,7 +599,10 @@ impl Ctx {
                         }
                         Err(e) => {
                             s.editor.test_ok = false;
-                            s.editor.test_message = format!("Connection failed: {}", e);
+                            // The editor cannot ask about an unapproved SSH
+                            // host key; it says where to approve it.
+                            s.editor.test_message = connect_flow::host_key_test_message(&e)
+                                .unwrap_or_else(|| format!("Connection failed: {}", e));
                         }
                     }
                     drop(s);
@@ -653,7 +669,13 @@ impl Ctx {
         let Some(profile) = self.find_profile(id) else {
             return;
         };
-        self.session.borrow_mut().pending_delete = Some((id.to_string(), profile.name.clone()));
+        {
+            let mut s = self.session.borrow_mut();
+            s.pending_delete = Some((id.to_string(), profile.name.clone()));
+            // A dialog dismissed through the backdrop leaves its action
+            // behind; this dialog must only ever delete.
+            s.pending_action = None;
+        }
         let Some(w) = self.window.upgrade() else {
             return;
         };
@@ -666,6 +688,7 @@ impl Ctx {
             .into(),
         );
         w.set_confirm_label("Delete".into());
+        w.set_confirm_danger(true);
         w.set_show_confirm(true);
     }
 
@@ -1316,6 +1339,7 @@ impl Ctx {
         w.set_confirm_title(title.into());
         w.set_confirm_message(message.into());
         w.set_confirm_label(label.into());
+        w.set_confirm_danger(true);
         w.set_show_confirm(true);
     }
 
@@ -1335,12 +1359,16 @@ impl Ctx {
             Some(PendingAction::ApplyMigration) => self.migration_apply_confirmed(),
             Some(PendingAction::ApplyTableDialog) => self.table_dialog_apply_confirmed(),
             Some(PendingAction::Plugins(pending)) => self.plugins_confirmed(pending),
+            Some(PendingAction::TrustHostKey(pending)) => self.host_key_confirmed(pending),
             None => self.delete_pending_connection(),
         }
     }
 
-    fn confirm_cancelled(&self) {
-        self.session.borrow_mut().pending_action = None;
+    fn confirm_cancelled(self: &Rc<Self>) {
+        let action = self.session.borrow_mut().pending_action.take();
+        if let Some(PendingAction::TrustHostKey(pending)) = action {
+            self.host_key_declined(pending);
+        }
         self.cancel_pending_delete();
     }
 
