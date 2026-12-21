@@ -2,7 +2,7 @@
 
 ## 0.23.3
 
-- All dependencies upgraded: Slint 1.19, the Redis, SQLite, MySQL, SQL
+- Dependencies upgraded: Slint 1.19, the Redis, SQLite, MySQL, SQL
   Server, Turso and MongoDB drivers, the PostgreSQL pool, networking and
   keyring. Saved passwords and settings carry over.
 - Fixed by the upgrades: lists that went blank or stuttered while scrolling,
