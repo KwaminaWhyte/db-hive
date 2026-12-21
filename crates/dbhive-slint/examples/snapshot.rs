@@ -156,6 +156,10 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                 );
             } else if name != "workspace-empty" {
                 c.set_workspace_tables(slint::ModelRc::new(slint::VecModel::from(tables)));
+                let pager = c.global::<InspectorBridge>();
+                pager.set_page_label("Page 1 of 1".into());
+                pager.set_range_label("1-8 of 8 rows".into());
+                pager.set_page_size_label("50 / page".into());
             }
 
             if name == "workspace-loading" {
@@ -474,7 +478,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             if name == "connections-light" {
                 c.global::<Theme>().set_dark(false);
             }
-            c.set_app_version("0.21.0".into());
+            c.set_app_version(env!("CARGO_PKG_VERSION").into());
             if name != "connections-fresh" {
                 let recent = |id: &str, summary: &str, detail: &str| RecentItem {
                     id: id.into(),
@@ -595,7 +599,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             if name.ends_with("-light") {
                 c.global::<Theme>().set_dark(false);
             }
-            c.set_app_version("0.21.0".into());
+            c.set_app_version(env!("CARGO_PKG_VERSION").into());
             c.set_show_about(true);
             c.show().unwrap();
             Box::new(c)
@@ -608,7 +612,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             if name.ends_with("-light") {
                 c.global::<Theme>().set_dark(false);
             }
-            c.set_app_version("0.21.0".into());
+            c.set_app_version(env!("CARGO_PKG_VERSION").into());
             c.set_show_about(true);
             let u = c.global::<UpdateBridge>();
             let v = name.trim_end_matches("-light");
@@ -619,9 +623,14 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                     u.set_about_status("Version 0.22.0 is available.".into());
                     u.set_has_update(true);
                 }
-                "about-current" => {
-                    u.set_about_status("You are up to date (version 0.21.0).".into())
-                }
+                "about-current" => u.set_about_status(
+                    concat!(
+                        "You are up to date (version ",
+                        env!("CARGO_PKG_VERSION"),
+                        ")."
+                    )
+                    .into(),
+                ),
                 "about-failed" => {
                     u.set_banner_visible(true);
                     u.set_banner_message("Could not check for updates: Update check failed: the server replied 500 Internal Server Error".into());
@@ -702,7 +711,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             use dbhive_ui_model::settings_editor::SettingsEditor;
 
             let c = AppWindow::new().expect("AppWindow");
-            c.set_app_version("0.21.0".into());
+            c.set_app_version(env!("CARGO_PKG_VERSION").into());
             let has = |t: &str| name.split('-').any(|p| p == t);
             let mut ed = SettingsEditor::new(AppSettings::default());
             let mut view = View::default();
@@ -4662,7 +4671,7 @@ fn connflow_window(name: &str) -> Box<dyn std::any::Any> {
     if light {
         c.global::<Theme>().set_dark(false);
     }
-    c.set_app_version("0.21.0".into());
+    c.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     let conn = |id: &str, n: &str, host: &str, ini: &str, rgb: (u8, u8, u8), connected: bool| {
         ConnectionItem {
