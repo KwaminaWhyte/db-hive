@@ -81,6 +81,11 @@ async fn scan_and_read_every_redis_type() {
     assert_eq!(zset.rows[0], ("alpha".to_string(), "1".to_string()));
     assert_eq!(zset.rows[1], ("beta".to_string(), "2.5".to_string()));
 
+    // A command slower than half a second still gets its answer: the redis
+    // crate's default response timeout would have failed it.
+    let slow = driver.execute_query("BLPOP dbhive-test:missing 1").await;
+    assert!(slow.is_ok(), "a slow command is not cut off: {slow:?}");
+
     let missing = driver.key_detail("dbhive-test:missing").await;
     assert!(missing.is_err(), "a missing key reports an error");
 

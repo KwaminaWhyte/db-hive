@@ -6,7 +6,8 @@
 //! - Windows: Credential Manager
 //! - Linux: Secret Service API (libsecret)
 
-use keyring::Entry;
+use keyring_core::api::CredentialStoreApi;
+use keyring_core::Entry;
 
 use crate::models::DbError;
 
@@ -18,14 +19,14 @@ const SERVICE_NAME: &str = "com.dbhive.app";
 /// A scratch profile (`DBHIVE_DATA_DIR` set, as every controller test and the
 /// snapshot tools do) gets keyring's in-memory mock instead: a run against a
 /// throwaway data folder must not write to, or prompt for, the real keyring.
-fn entry(account: &str) -> keyring::Result<Entry> {
+fn entry(account: &str) -> keyring_core::Result<Entry> {
     let scratch = std::env::var_os(crate::storage::DATA_DIR_ENV).is_some_and(|v| !v.is_empty());
     if scratch {
-        let credential =
-            keyring::mock::default_credential_builder().build(None, SERVICE_NAME, account)?;
-        Ok(Entry::new_with_credential(credential))
+        keyring_core::mock::Store::new()?.build(SERVICE_NAME, account, None)
     } else {
-        Entry::new(SERVICE_NAME, account)
+        // Same names in the store as keyring 3 used, so passwords saved by
+        // earlier releases are found.
+        keyring::Entry::new(SERVICE_NAME, account).map(|e| e.inner)
     }
 }
 
@@ -70,7 +71,7 @@ impl CredentialManager {
 
         match entry.get_password() {
             Ok(password) => Ok(Some(password)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(e) => Err(DbError::CredentialError(format!(
                 "Failed to retrieve password: {}",
                 e
@@ -93,7 +94,7 @@ impl CredentialManager {
 
         match entry.delete_credential() {
             Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()), // Already deleted or never existed
+            Err(keyring_core::Error::NoEntry) => Ok(()), // Already deleted or never existed
             Err(e) => Err(DbError::CredentialError(format!(
                 "Failed to delete password: {}",
                 e

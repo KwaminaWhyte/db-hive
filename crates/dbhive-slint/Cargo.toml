@@ -17,7 +17,7 @@ chrono = { version = "0.4", features = ["serde"] }
 serde_json = "1"
 # Native file and folder pickers (src/file_dialog.rs), async so the UI
 # thread never waits on an open panel.
-rfd = "0.15"
+rfd = "0.18"
 # Lists installed font families for Settings > Appearance, and says which
 # are monospace (the editor's picker offers only those). Already built for
 # Slint's SVG support; this names it at the same version.
@@ -32,7 +32,7 @@ slint = { version = "=1.18.0", features = ["software-renderer-systemfonts"] }
 # Headless backend for interaction tests: real key events, element lookup,
 # no window server. Pinned with slint; the two must move together.
 i-slint-backend-testing = "=1.18.0"
-rusqlite = { version = "0.37.0", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 [build-dependencies]
 slint-build = "=1.18.0"

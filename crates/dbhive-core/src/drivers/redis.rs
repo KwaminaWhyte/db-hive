@@ -13,7 +13,6 @@
 //! e.g. `SET foo bar`, `GET foo`, `HGETALL myhash`.
 
 use async_trait::async_trait;
-use redis::AsyncCommands;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -95,20 +94,23 @@ impl DatabaseDriver for RedisDriver {
         // a server without TLS) is never answered, and would otherwise leave
         // the connect waiting for ever.
         let limit = std::time::Duration::from_secs(opts.timeout.unwrap_or(30));
-        let conn = tokio::time::timeout(limit, client.get_multiplexed_async_connection())
-            .await
-            .map_err(|_| {
-                DbError::ConnectionError(format!(
-                    "Failed to connect to Redis: no answer within {} seconds{}",
-                    limit.as_secs(),
-                    if tls {
-                        ". SSL mode Require needs the server's TLS port"
-                    } else {
-                        ""
-                    }
-                ))
-            })?
-            .map_err(|e| DbError::ConnectionError(format!("Failed to connect to Redis: {}", e)))?;
+        let conn = tokio::time::timeout(
+            limit,
+            client.get_multiplexed_async_connection_with_config(&connection_config()),
+        )
+        .await
+        .map_err(|_| {
+            DbError::ConnectionError(format!(
+                "Failed to connect to Redis: no answer within {} seconds{}",
+                limit.as_secs(),
+                if tls {
+                    ". SSL mode Require needs the server's TLS port"
+                } else {
+                    ""
+                }
+            ))
+        })?
+        .map_err(|e| DbError::ConnectionError(format!("Failed to connect to Redis: {}", e)))?;
 
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -199,11 +201,11 @@ impl DatabaseDriver for RedisDriver {
             for (i, key) in keys.into_iter().enumerate() {
                 let kind = values
                     .get(i * 2)
-                    .and_then(|v| redis::from_redis_value::<String>(v).ok())
+                    .and_then(|v| redis::from_redis_value_ref::<String>(v).ok())
                     .unwrap_or_default();
                 let ttl = values
                     .get(i * 2 + 1)
-                    .and_then(|v| redis::from_redis_value::<i64>(v).ok())
+                    .and_then(|v| redis::from_redis_value_ref::<i64>(v).ok())
                     .filter(|t| *t >= 0);
                 entries.push(KeyEntry { key, kind, ttl });
             }
@@ -715,7 +717,22 @@ fn redis_value_to_query_result(value: redis::Value) -> QueryResult {
                 .unwrap_or("server error"))]],
             rows_affected: None,
         },
+        // `Value` may gain kinds; show one this build does not know as text.
+        other => QueryResult::with_data(
+            vec!["result".to_string()],
+            vec![vec![serde_json::json!(format!("{other:?}"))]],
+        ),
     }
+}
+
+/// How connections behave: no time limit per command and none of redis's own
+/// on connecting. Its defaults (half a second, one second) would fail a slow
+/// command or a distant server; the connect is bounded by the profile's
+/// timeout instead, and a running command can be cancelled.
+fn connection_config() -> redis::AsyncConnectionConfig {
+    redis::AsyncConnectionConfig::new()
+        .set_response_timeout(None)
+        .set_connection_timeout(None)
 }
 
 /// Recursively convert a `redis::Value` into a `serde_json::Value` for embedding
@@ -761,6 +778,7 @@ fn redis_value_to_json(value: redis::Value) -> serde_json::Value {
             serde_json::Value::Array(data.into_iter().map(redis_value_to_json).collect())
         }
         Value::ServerError(e) => serde_json::json!(e.details().unwrap_or("server error")),
+        other => serde_json::json!(format!("{other:?}")),
     }
 }
 
@@ -820,15 +838,15 @@ mod tests {
         );
 
         let info = url.as_str().into_connection_info().unwrap();
-        match info.addr {
+        match info.addr() {
             redis::ConnectionAddr::Tcp(host, port) => {
                 assert_eq!(host, "cache.example.com");
-                assert_eq!(port, 6379);
+                assert_eq!(*port, 6379);
             }
             other => panic!("unexpected address: {other:?}"),
         }
-        assert_eq!(info.redis.db, 4);
-        assert_eq!(info.redis.password.as_deref(), Some(password));
+        assert_eq!(info.redis_settings().db(), 4);
+        assert_eq!(info.redis_settings().password(), Some(password));
     }
 
     #[test]

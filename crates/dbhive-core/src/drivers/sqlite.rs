@@ -146,7 +146,7 @@ impl DatabaseDriver for SqliteDriver {
             if column_count > 0 {
                 // This is a SELECT query
                 let column_names: Vec<String> =
-                    stmt.column_names().iter().map(|s| s.to_string()).collect();
+                    stmt.column_names().map(|s| s.to_string()).collect();
 
                 let mut rows_data = Vec::new();
 
