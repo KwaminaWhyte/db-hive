@@ -146,6 +146,9 @@ export component ConnectionEditorDialog inherits Rectangle {
 
         ScrollView {
             vertical-stretch: 1;
+            // Up and down only. A long placeholder would otherwise make the
+            // form wider than the dialog and add a sideways scroll bar.
+            content-width: self.visible-width;
             VerticalLayout {
                 spacing: 4px;
                 // Keeps fields clear of the scrollbar drawn over the right edge.

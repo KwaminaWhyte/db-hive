@@ -29,7 +29,7 @@ use dbhive_ui_model::results_grid::visible_rows;
 use dbhive_ui_model::settings_editor::{
     destructive_warnings, query_timeout, timeout_message, trim_history,
 };
-use dbhive_ui_model::shell::{background_run_message, refreshed_message};
+use dbhive_ui_model::shell::{background_run_message, connection_error, refreshed_message};
 use dbhive_ui_model::workspace_tabs::{capped_result_summary, result_summary, TabKind, Tabs};
 
 mod builder;
@@ -376,7 +376,7 @@ impl Ctx {
                             }
                         }
                         Err(e) => {
-                            ctx.session.borrow_mut().error = format!("Connection failed: {}", e);
+                            ctx.session.borrow_mut().error = connection_error(&e.to_string());
                             ctx.toast("Connection failed", Tone::Danger);
                         }
                     }
@@ -623,7 +623,7 @@ impl Ctx {
                             // The editor cannot ask about an unapproved SSH
                             // host key; it says where to approve it.
                             s.editor.test_message = connect_flow::host_key_test_message(&e)
-                                .unwrap_or_else(|| format!("Connection failed: {}", e));
+                                .unwrap_or_else(|| connection_error(&e.to_string()));
                         }
                     }
                     drop(s);

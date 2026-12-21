@@ -303,6 +303,13 @@ pub fn worker_panic_toast() -> &'static str {
      report it with the log."
 }
 
+/// What a failed connection says. The core's error already starts with
+/// "Connection failed" for some failures and not for others; say it once.
+pub fn connection_error(error: &str) -> String {
+    const PREFIX: &str = "Connection failed: ";
+    format!("{PREFIX}{}", error.trim_start_matches(PREFIX))
+}
+
 /// The toast after a refresh of the table list the person asked for.
 pub fn refreshed_message(tables: usize) -> String {
     match tables {
@@ -335,6 +342,15 @@ pub fn background_run_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_error_is_prefixed_once() {
+        assert_eq!(connection_error("timeout"), "Connection failed: timeout");
+        assert_eq!(
+            connection_error("Connection failed: timeout"),
+            "Connection failed: timeout"
+        );
+    }
 
     #[test]
     fn refresh_and_background_messages_count_correctly() {
