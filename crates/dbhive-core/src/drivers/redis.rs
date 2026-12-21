@@ -17,11 +17,45 @@ use redis::AsyncCommands;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use super::{ConnectionOptions, DatabaseDriver, KeyDetail, KeyEntry, KeyPage, QueryResult};
+use super::{
+    percent_encode_component, ConnectionOptions, DatabaseDriver, KeyDetail, KeyEntry, KeyPage,
+    QueryResult,
+};
 use crate::models::{
-    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, TableInfo,
+    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, SslMode, TableInfo,
     TableSchema,
 };
+
+/// Build the Redis connection URL.
+///
+/// - With a password: `redis://:{password}@{host}:{port}/{db_index}`
+/// - Without:         `redis://{host}:{port}/{db_index}`
+///
+/// The password is percent-encoded, so one containing `@`, `/`, `:` or `%`
+/// cannot change which host the URL points at. With `tls` the scheme is
+/// `rediss://`, which encrypts and verifies the server certificate. Redis has
+/// no "encrypt if available" negotiation (a TLS port speaks only TLS and a
+/// plain port only plaintext), so `Prefer` connects in plaintext and only
+/// `Require` uses TLS.
+///
+/// The redis crate verifies the certificate against the host in the URL and
+/// offers no way to name a different one, so `tls_server_name` cannot be
+/// honoured here: `Require` through an SSH tunnel is checked against the
+/// tunnel's `127.0.0.1` and fails unless the certificate covers that address.
+fn build_url(opts: &ConnectionOptions, db_index: u8, tls: bool) -> String {
+    let scheme = if tls { "rediss" } else { "redis" };
+    match opts.password.as_deref() {
+        Some(password) if !password.is_empty() => format!(
+            "{}://:{}@{}:{}/{}",
+            scheme,
+            percent_encode_component(password),
+            opts.host,
+            opts.port,
+            db_index
+        ),
+        _ => format!("{}://{}:{}/{}", scheme, opts.host, opts.port, db_index),
+    }
+}
 
 /// Redis database driver
 ///
@@ -37,9 +71,7 @@ pub struct RedisDriver {
 impl DatabaseDriver for RedisDriver {
     /// Connect to a Redis server
     ///
-    /// Builds a `redis://` URL from the connection options:
-    /// - If a password is provided: `redis://:{password}@{host}:{port}/{db_index}`
-    /// - Otherwise:                 `redis://{host}:{port}/{db_index}`
+    /// Builds the URL with [`build_url`].
     ///
     /// The database index is parsed from `opts.database`; defaults to `0` when absent
     /// or when the string cannot be parsed as a `u8`.
@@ -53,20 +85,29 @@ impl DatabaseDriver for RedisDriver {
             .and_then(|d| d.parse().ok())
             .unwrap_or(0u8);
 
-        let url = match &opts.password {
-            Some(password) if !password.is_empty() => format!(
-                "redis://:{}@{}:{}/{}",
-                password, opts.host, opts.port, db_index
-            ),
-            _ => format!("redis://{}:{}/{}", opts.host, opts.port, db_index),
-        };
+        let tls = opts.effective_ssl_mode() == SslMode::Require;
+        let url = build_url(&opts, db_index, tls);
 
         let client = redis::Client::open(url.as_str())
             .map_err(|e| DbError::ConnectionError(format!("Invalid Redis URL: {}", e)))?;
 
-        let conn = client
-            .get_multiplexed_async_connection()
+        // Bounded: a TLS handshake sent to a plaintext port (Require against
+        // a server without TLS) is never answered, and would otherwise leave
+        // the connect waiting for ever.
+        let limit = std::time::Duration::from_secs(opts.timeout.unwrap_or(30));
+        let conn = tokio::time::timeout(limit, client.get_multiplexed_async_connection())
             .await
+            .map_err(|_| {
+                DbError::ConnectionError(format!(
+                    "Failed to connect to Redis: no answer within {} seconds{}",
+                    limit.as_secs(),
+                    if tls {
+                        ". SSL mode Require needs the server's TLS port"
+                    } else {
+                        ""
+                    }
+                ))
+            })?
             .map_err(|e| DbError::ConnectionError(format!("Failed to connect to Redis: {}", e)))?;
 
         Ok(Self {
@@ -726,6 +767,69 @@ fn redis_value_to_json(value: redis::Value) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opts(password: Option<&str>) -> ConnectionOptions {
+        ConnectionOptions {
+            host: "cache.example.com".to_string(),
+            port: 6379,
+            username: String::new(),
+            password: password.map(str::to_string),
+            database: None,
+            timeout: None,
+            require_tls: false,
+            ssl_mode: SslMode::Disable,
+            tls_server_name: None,
+        }
+    }
+
+    #[test]
+    fn test_url_without_and_with_password() {
+        assert_eq!(
+            build_url(&opts(None), 0, false),
+            "redis://cache.example.com:6379/0"
+        );
+        assert_eq!(
+            build_url(&opts(Some("")), 3, false),
+            "redis://cache.example.com:6379/3"
+        );
+        assert_eq!(
+            build_url(&opts(Some("secret")), 2, false),
+            "redis://:secret@cache.example.com:6379/2"
+        );
+    }
+
+    #[test]
+    fn test_url_uses_rediss_for_tls() {
+        assert_eq!(
+            build_url(&opts(Some("secret")), 0, true),
+            "rediss://:secret@cache.example.com:6379/0"
+        );
+    }
+
+    /// A password full of URL delimiters must come back out as the password,
+    /// with the host, port and database unchanged.
+    #[test]
+    fn test_hostile_password_does_not_change_the_host() {
+        use redis::IntoConnectionInfo;
+
+        let password = "p@evil.example:1/9?x=y#%2F%";
+        let url = build_url(&opts(Some(password)), 4, false);
+        assert_eq!(
+            url,
+            "redis://:p%40evil.example%3A1%2F9%3Fx%3Dy%23%252F%25@cache.example.com:6379/4"
+        );
+
+        let info = url.as_str().into_connection_info().unwrap();
+        match info.addr {
+            redis::ConnectionAddr::Tcp(host, port) => {
+                assert_eq!(host, "cache.example.com");
+                assert_eq!(port, 6379);
+            }
+            other => panic!("unexpected address: {other:?}"),
+        }
+        assert_eq!(info.redis.db, 4);
+        assert_eq!(info.redis.password.as_deref(), Some(password));
+    }
 
     #[test]
     fn test_nil_to_query_result() {

@@ -1,12 +1,65 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
+
+Security
+
+- Connections are encrypted according to the profile's SSL mode on every
+  driver. Before, SQL Server was always plaintext, MySQL, MongoDB and Redis
+  ignored the setting, and PostgreSQL "Require" could fall back to plaintext.
+  - Disable: no TLS. Prefer (the default): TLS when the server offers it,
+    certificate not verified. Require: TLS or fail, certificate verified.
+  - Redis has no opportunistic TLS, so Prefer is plaintext there.
+  - Through an SSH tunnel the certificate is checked against the real host
+    name on PostgreSQL, SQL Server and MySQL. MongoDB and Redis cannot do
+    that yet, so Require through a tunnel fails on those two.
+  - A server with a self-signed certificate is refused under Require; use
+    Prefer for it.
+- Fixed: SQL Server metadata queries bind schema and table names instead of
+  placing them in the statement, and its rename and existence DDL escapes
+  quotes. A table or schema name containing a quote could run SQL.
+- PostgreSQL connections are built from typed settings, so a database name
+  cannot smuggle in another host.
+- The Gemini API key is sent in a header, not the URL, and network errors no
+  longer include the URL.
+- Plugins: redirects are followed only after each hop is checked, responses
+  are capped at 5 MiB, host calls have size limits and a 30 second deadline,
+  and bundled plugins are found next to the executable, never in the
+  working directory.
+- Store files are written owner-only (0600) and atomically; existing ones
+  are tightened when opened.
+- Backups: the MongoDB password file is created private with a random name,
+  and table names can no longer be read as command options.
+- The destructive-statement check reads past `WITH` and `EXPLAIN ANALYZE`,
+  ignores a `WHERE` inside a subquery, and covers `DROP` of any object,
+  `ALTER TABLE ... DROP`, `FLUSHALL` and `FLUSHDB`.
+- MongoDB and Redis passwords with `@`, `/` or `:` no longer change the host
+  the connection goes to.
+
+Performance and memory
+
+- Typing in the SQL editor no longer re-filters, re-sorts and rebuilds the
+  result grid, and no longer resets its scroll position.
+- A result is held once: the grid formats a cell when its row is shown
+  instead of keeping a second copy of every row as text.
+- The editor updates only the lines an edit changes.
+- Settings > Appearance > Low memory rendering draws with the processor
+  instead of the graphics card: much less memory, slower scrolling.
+- PostgreSQL converts rows as they arrive, and lists tables with catalog
+  estimates instead of counting never-analyzed tables. Turso no longer
+  counts every table on connect.
+- The export dialog counts rows instead of copying them.
+
+Other
 
 - Fixed: copying a lot of text (for example Copy as JSON on many rows) no
   longer pushes the pager, status line and any dialog off the bottom of the
   window.
+- The editor's font picker lists fixed-width fonts only.
+- Saved-query parameters are escaped for the database they run on.
 - The release workflow publishes the builds, their checksums and
   `latest.json` for the update check.
+- Added the MIT `LICENSE` file.
 
 ## 0.22.0
 

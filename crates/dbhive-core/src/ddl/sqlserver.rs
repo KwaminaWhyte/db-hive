@@ -13,6 +13,13 @@ use crate::models::{
     DbError,
 };
 
+/// Escape text for the inside of a T-SQL `'...'` string literal by doubling
+/// single quotes. Bracket escaping alone is not enough for a name that is
+/// placed inside a string, as `sp_rename` and `OBJECT_ID` require.
+fn tsql_string_body(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
 /// SQL Server DDL generator
 pub struct SqlServerDdlGenerator;
 
@@ -243,6 +250,9 @@ impl DdlGenerator for SqlServerDdlGenerator {
     }
 
     fn generate_alter_table(&self, alter: &AlterTableDefinition) -> Result<DdlResult, DbError> {
+        // Kept for sp_rename, whose new name is a plain string and must not
+        // carry bracket escaping.
+        let unescaped = alter;
         let alter = &crate::ddl::escaping::alter(alter, ']');
         if alter.operations.is_empty() {
             return Err(DbError::InvalidInput(
@@ -257,7 +267,7 @@ impl DdlGenerator for SqlServerDdlGenerator {
         let table_name = format!("[{}].[{}]", schema_prefix, alter.name);
         let mut sql_statements = Vec::new();
 
-        for op in &alter.operations {
+        for (op, unescaped_op) in alter.operations.iter().zip(&unescaped.operations) {
             let sql = match op {
                 AlterColumnOperation::AddColumn { column } => {
                     format!(
@@ -307,9 +317,19 @@ impl DdlGenerator for SqlServerDdlGenerator {
                     }
                 }
                 AlterColumnOperation::RenameColumn { old_name, new_name } => {
+                    // sp_rename takes the object as a bracket-quoted path
+                    // inside a string literal, and the new name as a bare
+                    // string (brackets there would become part of the name).
+                    // Both sit inside '...', so single quotes are doubled.
+                    let object = format!("[{}].[{}].[{}]", schema_prefix, alter.name, old_name);
+                    let new_name = match unescaped_op {
+                        AlterColumnOperation::RenameColumn { new_name, .. } => new_name,
+                        _ => new_name,
+                    };
                     format!(
-                        "EXEC sp_rename '[{}].[{}]', '{}', 'COLUMN';",
-                        schema_prefix, old_name, new_name
+                        "EXEC sp_rename N'{}', N'{}', 'COLUMN';",
+                        tsql_string_body(&object),
+                        tsql_string_body(new_name)
                     )
                 }
             };
@@ -330,9 +350,10 @@ impl DdlGenerator for SqlServerDdlGenerator {
             .map_or("dbo".to_string(), |s| s.clone());
 
         let if_exists = if drop.if_exists {
+            let object = format!("[{}].[{}]", schema_prefix, drop.name);
             format!(
-                "IF OBJECT_ID('[{}].[{}]', 'U') IS NOT NULL ",
-                schema_prefix, drop.name
+                "IF OBJECT_ID(N'{}', 'U') IS NOT NULL ",
+                tsql_string_body(&object)
             )
         } else {
             String::new()
@@ -347,5 +368,112 @@ impl DdlGenerator for SqlServerDdlGenerator {
             sql: vec![sql],
             message: format!("Table [{}] dropped successfully", drop.name),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Split T-SQL into what sits outside string literals and the decoded
+    /// literals themselves, so a test can assert a hostile name never
+    /// reaches the part the server would execute.
+    fn split_literals(sql: &str) -> (String, Vec<String>) {
+        let mut outside = String::new();
+        let mut literals = Vec::new();
+        let mut chars = sql.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c != '\'' {
+                outside.push(c);
+                continue;
+            }
+            let mut literal = String::new();
+            loop {
+                match chars.next() {
+                    None => panic!("unterminated string literal in: {sql}"),
+                    Some('\'') => {
+                        if chars.peek() == Some(&'\'') {
+                            chars.next();
+                            literal.push('\'');
+                        } else {
+                            break;
+                        }
+                    }
+                    Some(c) => literal.push(c),
+                }
+            }
+            literals.push(literal);
+        }
+        (outside, literals)
+    }
+
+    const HOSTILE: &str = "t']; DROP TABLE users; --";
+
+    #[test]
+    fn rename_column_keeps_hostile_names_inside_the_literals() {
+        let alter = AlterTableDefinition {
+            schema: Some(HOSTILE.into()),
+            name: HOSTILE.into(),
+            operations: vec![AlterColumnOperation::RenameColumn {
+                old_name: HOSTILE.into(),
+                new_name: HOSTILE.into(),
+            }],
+        };
+        let out = SqlServerDdlGenerator.generate_alter_table(&alter).unwrap();
+        assert_eq!(out.sql.len(), 1);
+        let (outside, literals) = split_literals(&out.sql[0]);
+        assert_eq!(outside, "EXEC sp_rename N, N, ;", "{}", out.sql[0]);
+        let bracketed = "[t']]; DROP TABLE users; --]";
+        assert_eq!(
+            literals,
+            vec![
+                format!("{bracketed}.{bracketed}.{bracketed}"),
+                // The new name is a plain string: no bracket escaping.
+                HOSTILE.to_string(),
+                "COLUMN".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn rename_column_names_the_table_in_the_object_path() {
+        let alter = AlterTableDefinition {
+            schema: None,
+            name: "orders".into(),
+            operations: vec![AlterColumnOperation::RenameColumn {
+                old_name: "qty".into(),
+                new_name: "quantity".into(),
+            }],
+        };
+        let out = SqlServerDdlGenerator.generate_alter_table(&alter).unwrap();
+        assert_eq!(
+            out.sql[0],
+            "EXEC sp_rename N'[dbo].[orders].[qty]', N'quantity', 'COLUMN';"
+        );
+    }
+
+    #[test]
+    fn drop_if_exists_keeps_hostile_names_inside_the_literal() {
+        let drop = DropTableDefinition {
+            schema: Some(HOSTILE.into()),
+            name: HOSTILE.into(),
+            cascade: false,
+            if_exists: true,
+        };
+        let out = SqlServerDdlGenerator.generate_drop_table(&drop).unwrap();
+        let sql = &out.sql[0];
+        let bracketed = "[t']]; DROP TABLE users; --]";
+        assert_eq!(
+            sql,
+            &format!(
+                "IF OBJECT_ID(N'[t'']]; DROP TABLE users; --].[t'']]; DROP TABLE users; --]', 'U') \
+                 IS NOT NULL DROP TABLE {bracketed}.{bracketed};"
+            )
+        );
+        // The OBJECT_ID argument decodes back to the bracket-quoted path.
+        let prefix = sql.split(" IS NOT NULL ").next().unwrap();
+        let (outside, literals) = split_literals(prefix);
+        assert_eq!(outside, "IF OBJECT_ID(N, )");
+        assert_eq!(literals[0], format!("{bracketed}.{bracketed}"));
     }
 }

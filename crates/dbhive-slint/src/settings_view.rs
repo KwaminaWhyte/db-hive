@@ -72,10 +72,10 @@ fn font_label(setting: &str, default: &str) -> SharedString {
     }
 }
 
-/// "Default", then every installed family (none while they still load).
-fn font_options() -> ModelRc<SharedString> {
+/// "Default", then the given installed families (none while they still load).
+fn font_options(families: &[String]) -> ModelRc<SharedString> {
     let mut options: Vec<SharedString> = vec!["Default".into()];
-    options.extend(crate::font_list::families().iter().map(SharedString::from));
+    options.extend(families.iter().map(SharedString::from));
     ModelRc::new(VecModel::from(options))
 }
 
@@ -157,7 +157,9 @@ pub fn data(ed: &SettingsEditor, view: &View) -> SettingsData {
         ui_font_label: font_label(&d.theme.ui_font_family, "System font"),
         data_font_label: font_label(&d.theme.data_font_family, "Interface font"),
         editor_font_label: font_label(&d.theme.editor_font_family, "Platform monospace"),
-        font_options: font_options(),
+        low_memory_rendering: d.theme.low_memory_rendering,
+        font_options: font_options(crate::font_list::families()),
+        mono_font_options: font_options(crate::font_list::monospace_families()),
         line_numbers: d.theme.editor_line_numbers,
         minimap: d.theme.editor_minimap,
         word_wrap: d.theme.editor_word_wrap,

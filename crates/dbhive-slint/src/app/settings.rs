@@ -552,6 +552,10 @@ pub(super) fn wire(window: &AppWindow, ctx: &Rc<Ctx>) {
         .edit(|s| {
             s.general.auto_save_connections = !s.general.auto_save_connections
         }));
+    edit_cb!(window, ctx, on_settings_toggle_low_memory_rendering, |e| e
+        .edit(|s| {
+            s.theme.low_memory_rendering = !s.theme.low_memory_rendering
+        }));
     edit_cb!(window, ctx, on_settings_toggle_auto_check_updates, |e| {
         let on = !e.draft().general.auto_check_updates;
         e.set_auto_check(on)

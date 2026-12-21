@@ -30,6 +30,8 @@ fn opts(database: &str) -> ConnectionOptions {
         database: Some(database.to_string()),
         timeout: Some(10),
         require_tls: false,
+        ssl_mode: dbhive_core::models::SslMode::Disable,
+        tls_server_name: None,
     }
 }
 

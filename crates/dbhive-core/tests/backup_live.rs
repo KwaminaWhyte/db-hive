@@ -40,6 +40,8 @@ fn pg_opts(database: &str) -> ConnectionOptions {
         database: Some(database.to_string()),
         timeout: Some(10),
         require_tls: false,
+        ssl_mode: dbhive_core::models::SslMode::Disable,
+        tls_server_name: None,
     }
 }
 
@@ -52,6 +54,8 @@ fn my_opts(database: Option<&str>) -> ConnectionOptions {
         database: database.map(|s| s.to_string()),
         timeout: Some(10),
         require_tls: false,
+        ssl_mode: dbhive_core::models::SslMode::Disable,
+        tls_server_name: None,
     }
 }
 

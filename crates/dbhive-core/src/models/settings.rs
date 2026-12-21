@@ -118,6 +118,12 @@ pub struct ThemeSettings {
     /// Font family for SQL editor
     pub editor_font_family: String,
 
+    /// Draw with the CPU instead of the GPU. Uses far less memory (the GPU
+    /// renderer keeps several full-window buffers) at the cost of slower
+    /// scrolling. Read once at start-up. Absent from older files.
+    #[serde(default)]
+    pub low_memory_rendering: bool,
+
     /// Font family for the interface (menus, labels, buttons). Empty means
     /// the system font. Absent from files written before it existed.
     #[serde(default)]
@@ -145,6 +151,7 @@ impl Default for ThemeSettings {
             accent_color: "#f59e0b".to_string(), // Amber/Honey gold
             editor_font_size: 14,
             editor_font_family: "Monaco, 'Courier New', monospace".to_string(),
+            low_memory_rendering: false,
             ui_font_family: String::new(),
             data_font_family: String::new(),
             editor_line_numbers: true,

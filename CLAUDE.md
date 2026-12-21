@@ -152,6 +152,14 @@ agents report the wiring they need and apply it yourself.
 - A hidden element still counts towards the window's minimum size through
   its text. The clipboard sink is emptied after each copy for that reason.
 
+- `refresh_workspace` runs on every editor keystroke. Anything in it that
+  costs O(rows) must be behind a key that says its inputs changed (see
+  `GridKey` and `sql_highlight::LineCache`).
+- Tab results are `Arc<QueryResult>` and the grid reads cells from them; do
+  not copy rows into strings to show them.
+- SSL mode semantics live in `ConnectionOptions::effective_ssl_mode`; a
+  tunnelled connection verifies against `tls_server_name`, not 127.0.0.1.
+
 ## Documentation References
 
 - `docs/slint-migration/plan.md`: what is done, what is open, and why

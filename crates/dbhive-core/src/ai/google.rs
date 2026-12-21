@@ -167,6 +167,16 @@ const GEMINI_MODELS: &[(&str, &str, u32)] = &[
     ("gemini-1.0-pro", "Gemini 1.0 Pro", 32_760),
 ];
 
+/// Header Gemini reads the API key from. Used instead of `?key=` so the key
+/// never appears in a URL.
+const API_KEY_HEADER: &str = "x-goog-api-key";
+
+/// Formats a reqwest error for the user with its URL removed, so nothing
+/// that was in the request line can reach a toast or a log.
+fn describe_error(context: &str, error: reqwest::Error) -> String {
+    format!("{}: {}", context, error.without_url())
+}
+
 /// Google AI API provider
 pub struct GoogleAiProvider {
     client: Client,
@@ -196,6 +206,36 @@ impl GoogleAiProvider {
         &self.config
     }
 
+    /// URL of the model list. The API key is never part of a URL: reqwest
+    /// prints the URL in its errors, and URLs end up in proxy logs.
+    fn models_url(&self) -> String {
+        format!("{}/models", self.config.base_url)
+    }
+
+    /// URL of the generateContent call for one model, without the key.
+    fn generate_url(&self, model_id: &str) -> String {
+        format!(
+            "{}/models/{}:generateContent",
+            self.config.base_url, model_id
+        )
+    }
+
+    /// The model list request, with the key in a header.
+    fn models_request(&self) -> reqwest::RequestBuilder {
+        self.client
+            .get(self.models_url())
+            .header(API_KEY_HEADER, &self.config.api_key)
+    }
+
+    /// The generateContent request, with the key in a header.
+    fn generate_request(&self, model_id: &str, body: &GeminiRequest) -> reqwest::RequestBuilder {
+        self.client
+            .post(self.generate_url(model_id))
+            .header(API_KEY_HEADER, &self.config.api_key)
+            .header("Content-Type", "application/json")
+            .json(body)
+    }
+
     /// Check if model supports generateContent method
     fn supports_generate_content(methods: &[String]) -> bool {
         methods.iter().any(|m| m == "generateContent")
@@ -214,12 +254,7 @@ impl AiProvider for GoogleAiProvider {
         }
 
         // Check by listing models
-        let url = format!(
-            "{}/models?key={}",
-            self.config.base_url, self.config.api_key
-        );
-
-        match self.client.get(&url).send().await {
+        match self.models_request().send().await {
             Ok(response) => response.status().is_success(),
             Err(_) => false,
         }
@@ -240,17 +275,11 @@ impl AiProvider for GoogleAiProvider {
                 .collect());
         }
 
-        let url = format!(
-            "{}/models?key={}",
-            self.config.base_url, self.config.api_key
-        );
-
         let response = self
-            .client
-            .get(&url)
+            .models_request()
             .send()
             .await
-            .map_err(|e| format!("Failed to connect to Google AI: {}", e))?;
+            .map_err(|e| describe_error("Failed to connect to Google AI", e))?;
 
         if !response.status().is_success() {
             // Fall back to hardcoded list on error
@@ -269,7 +298,7 @@ impl AiProvider for GoogleAiProvider {
         let data: GeminiModelsResponse = response
             .json()
             .await
-            .map_err(|e| format!("Failed to parse response: {}", e))?;
+            .map_err(|e| describe_error("Failed to parse response", e))?;
 
         // Filter to models that support generateContent
         let models: Vec<AiModel> = data
@@ -327,11 +356,6 @@ impl AiProvider for GoogleAiProvider {
         }
 
         let model_id = model.unwrap_or(&self.config.default_model);
-        let url = format!(
-            "{}/models/{}:generateContent?key={}",
-            self.config.base_url, model_id, self.config.api_key
-        );
-
         let (system_instruction, contents) = convert_messages(messages);
 
         // Ensure we have at least one message
@@ -349,13 +373,10 @@ impl AiProvider for GoogleAiProvider {
         };
 
         let response = self
-            .client
-            .post(&url)
-            .header("Content-Type", "application/json")
-            .json(&request_body)
+            .generate_request(model_id, &request_body)
             .send()
             .await
-            .map_err(|e| format!("Failed to send request: {}", e))?;
+            .map_err(|e| describe_error("Failed to send request", e))?;
 
         if !response.status().is_success() {
             let error: GeminiErrorResponse = response.json().await.unwrap_or(GeminiErrorResponse {
@@ -370,7 +391,7 @@ impl AiProvider for GoogleAiProvider {
         let api_response: GeminiResponse = response
             .json()
             .await
-            .map_err(|e| format!("Failed to parse response: {}", e))?;
+            .map_err(|e| describe_error("Failed to parse response", e))?;
 
         // Extract text content from first candidate
         let content = api_response
@@ -417,6 +438,65 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].role.as_ref().unwrap(), "user");
         assert_eq!(msgs[1].role.as_ref().unwrap(), "model");
+    }
+
+    const SECRET: &str = "AIzaSy-test-secret-key-123";
+
+    fn provider_at(base_url: &str) -> GoogleAiProvider {
+        GoogleAiProvider::with_config(GoogleAiConfig {
+            api_key: SECRET.to_string(),
+            base_url: base_url.to_string(),
+            timeout_secs: 2,
+            ..GoogleAiConfig::default()
+        })
+    }
+
+    #[test]
+    fn api_key_travels_in_a_header_never_in_the_url() {
+        let provider = provider_at("https://example.invalid/v1beta");
+        let body = GeminiRequest {
+            contents: Vec::new(),
+            system_instruction: None,
+            generation_config: None,
+        };
+        let requests = [
+            provider.models_request().build().unwrap(),
+            provider
+                .generate_request("gemini-1.5-flash", &body)
+                .build()
+                .unwrap(),
+        ];
+        for request in requests {
+            assert!(
+                !request.url().as_str().contains(SECRET),
+                "key leaked into {}",
+                request.url()
+            );
+            assert_eq!(request.url().query(), None);
+            assert_eq!(
+                request.headers().get(API_KEY_HEADER).unwrap(),
+                SECRET,
+                "key must be sent in the header"
+            );
+        }
+        assert!(!provider.models_url().contains(SECRET));
+        assert!(!provider.generate_url("m").contains(SECRET));
+    }
+
+    #[tokio::test]
+    async fn connection_errors_do_not_carry_the_key_or_the_url() {
+        // Port 1 on loopback refuses the connection at once.
+        let provider = provider_at("http://127.0.0.1:1/v1beta");
+        let error = provider.list_models().await.unwrap_err();
+        assert!(!error.contains(SECRET), "{error}");
+        assert!(!error.contains("127.0.0.1"), "{error}");
+
+        let error = provider
+            .chat(vec![ChatMessage::user("hi")], None, None, None)
+            .await
+            .unwrap_err();
+        assert!(!error.contains(SECRET), "{error}");
+        assert!(!error.contains("127.0.0.1"), "{error}");
     }
 
     #[test]

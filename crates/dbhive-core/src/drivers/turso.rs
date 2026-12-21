@@ -192,25 +192,13 @@ impl DatabaseDriver for TursoDriver {
                 _ => "TABLE".to_string(),
             };
 
-            let row_count = if table_type == "TABLE" {
-                let count_sql = format!("SELECT COUNT(*) FROM \"{}\"", name.replace('"', "\"\""));
-                self.collect_rows(&count_sql)
-                    .await
-                    .ok()
-                    .and_then(|r| r.into_iter().next())
-                    .and_then(|r| r.into_iter().next())
-                    .and_then(|v| match v {
-                        Value::Integer(n) => Some(n as u64),
-                        _ => None,
-                    })
-            } else {
-                None
-            };
-
+            // No row counts here: each one would be a full-table COUNT(*)
+            // over the network, once per table, every time the schema is
+            // listed. `get_table_schema` still counts the table being opened.
             tables.push(TableInfo {
                 name,
                 schema: schema.to_string(),
-                row_count,
+                row_count: None,
                 table_type,
             });
         }

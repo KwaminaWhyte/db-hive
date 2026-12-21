@@ -9,7 +9,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Local, Utc};
-use dbhive_core::models::{QueryHistory, QuerySnippet};
+use dbhive_core::models::{DbDriver, QueryHistory, QuerySnippet};
+use dbhive_core::service_import_export::escape_literal;
 use dbhive_core::storage::JsonStore;
 use serde::{Deserialize, Serialize};
 
@@ -434,11 +435,43 @@ pub fn substitute(sql: &str, render: impl Fn(&Placeholder) -> Option<String>) ->
 /// Quote and escape a value for inlining into SQL.
 ///
 /// Templates are inlined text, not bound parameters, so quoting is the only
-/// thing standing between a value and an injection. Single quotes are
-/// doubled.
+/// thing standing between a value and an injection.
+///
+/// This form does not know the target database. See
+/// [`format_parameter_for_driver`], which it calls with no driver, for what
+/// that costs; callers that know the connection should use that instead.
 pub fn format_parameter_for_sql(value: &str, ty: ParamType) -> String {
+    format_parameter_for_driver(value, ty, None)
+}
+
+/// Quote and escape a value for inlining into SQL run on `driver`.
+///
+/// * Text becomes one single-quoted literal, escaped the way the driver's
+///   dialect reads it: quotes doubled everywhere, and on MySQL every
+///   backslash doubled as well, because MySQL reads `\'` as an escaped quote
+///   and a value ending in `\` would otherwise swallow the closing quote and
+///   run whatever follows as SQL.
+/// * With no driver the literal is made safe for both readings: only the
+///   backslashes standing directly before a quote or at the very end are
+///   doubled, since those are the ones that can end a MySQL string early.
+///   The price is that such a value gains backslashes on a database that
+///   takes them literally, and that other backslashes still mean escapes on
+///   MySQL. Neither can break out of the literal.
+/// * A number is inlined bare only when it is a number. Anything else
+///   (a default that was never type checked, for one) is quoted like text,
+///   so the database rejects it instead of running it.
+pub fn format_parameter_for_driver(
+    value: &str,
+    ty: ParamType,
+    driver: Option<&DbDriver>,
+) -> String {
+    let quoted = || match driver {
+        Some(driver) => format!("'{}'", escape_literal(driver, value)),
+        None => format!("'{}'", escape_for_any_dialect(value)),
+    };
     match ty {
-        ParamType::Integer | ParamType::Decimal => value.to_string(),
+        ParamType::Integer if value.is_empty() || is_integer(value) => value.to_string(),
+        ParamType::Decimal if value.is_empty() || is_decimal(value) => value.to_string(),
         ParamType::Boolean => {
             let lower = value.to_lowercase();
             if lower == "true" || lower == "1" || lower == "yes" {
@@ -447,8 +480,35 @@ pub fn format_parameter_for_sql(value: &str, ty: ParamType) -> String {
                 "false".to_string()
             }
         }
-        _ => format!("'{}'", value.replace('\'', "''")),
+        _ => quoted(),
     }
+}
+
+/// The inside of a single-quoted literal that cannot be ended early whether
+/// or not the database treats a backslash as an escape.
+///
+/// Quotes are doubled. A run of backslashes is doubled when a quote or the
+/// end of the value follows it: the run is then of even length, so on MySQL
+/// it pairs up completely and leaves the quote after it alone.
+fn escape_for_any_dialect(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    let mut run = 0usize;
+    for c in value.chars() {
+        if c == '\\' {
+            run += 1;
+            out.push(c);
+            continue;
+        }
+        if c == '\'' {
+            // Double the run that led up to this quote, then the quote.
+            out.push_str(&"\\".repeat(run));
+            out.push('\'');
+        }
+        run = 0;
+        out.push(c);
+    }
+    out.push_str(&"\\".repeat(run));
+    out
 }
 
 /// Type check one value. `Ok(())` for an empty value: emptiness is the
@@ -536,6 +596,15 @@ fn is_datetime(v: &str) -> bool {
 /// Live preview: filled parameters are formatted, unfilled ones keep their
 /// placeholder so the user can see what is still missing.
 pub fn preview_sql(template: &QueryTemplate, values: &HashMap<String, String>) -> String {
+    preview_sql_for(template, values, None)
+}
+
+/// [`preview_sql`] with literals escaped for `driver`.
+pub fn preview_sql_for(
+    template: &QueryTemplate,
+    values: &HashMap<String, String>,
+    driver: Option<&DbDriver>,
+) -> String {
     substitute(&template.sql, |p| {
         let value = values.get(&p.name).map(String::as_str).unwrap_or("");
         if value.is_empty() {
@@ -552,13 +621,23 @@ pub fn preview_sql(template: &QueryTemplate, values: &HashMap<String, String>) -
                     .map(ParamType::parse)
                     .unwrap_or(ParamType::String)
             });
-        Some(format_parameter_for_sql(value, ty))
+        Some(format_parameter_for_driver(value, ty, driver))
     })
 }
 
 /// The statement to run: every declared parameter substituted, falling back
 /// to its default when the user left the field blank.
 pub fn render_template(template: &QueryTemplate, values: &HashMap<String, String>) -> String {
+    render_template_for(template, values, None)
+}
+
+/// [`render_template`] with literals escaped for the database the statement
+/// will run on. Prefer this whenever the connection is known.
+pub fn render_template_for(
+    template: &QueryTemplate,
+    values: &HashMap<String, String>,
+    driver: Option<&DbDriver>,
+) -> String {
     substitute(&template.sql, |p| {
         let declared = template.parameters.iter().find(|d| d.name == p.name)?;
         let value = values
@@ -567,7 +646,11 @@ pub fn render_template(template: &QueryTemplate, values: &HashMap<String, String
             .cloned()
             .or_else(|| declared.default_value.clone())
             .unwrap_or_default();
-        Some(format_parameter_for_sql(&value, declared.param_type))
+        Some(format_parameter_for_driver(
+            &value,
+            declared.param_type,
+            driver,
+        ))
     })
 }
 
@@ -996,6 +1079,180 @@ mod tests {
         assert_eq!(
             format_parameter_for_sql("2025-01-01", ParamType::Date),
             "'2025-01-01'"
+        );
+    }
+
+    /// What a MySQL server (default sql_mode) reads from the text after an
+    /// opening quote: the string's value and whatever follows its closing
+    /// quote, or `None` when the string never ends.
+    fn mysql_reads(literal: &str) -> Option<(String, String)> {
+        let body = literal.strip_prefix('\'')?;
+        let chars: Vec<char> = body.chars().collect();
+        let mut value = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '\\' if i + 1 < chars.len() => {
+                    value.push(chars[i + 1]);
+                    i += 2;
+                }
+                '\'' if chars.get(i + 1) == Some(&'\'') => {
+                    value.push('\'');
+                    i += 2;
+                }
+                '\'' => return Some((value, chars[i + 1..].iter().collect())),
+                c => {
+                    value.push(c);
+                    i += 1;
+                }
+            }
+        }
+        None
+    }
+
+    /// The same for a database that takes backslashes literally.
+    fn standard_reads(literal: &str) -> Option<(String, String)> {
+        let body = literal.strip_prefix('\'')?;
+        let chars: Vec<char> = body.chars().collect();
+        let mut value = String::new();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '\'' if chars.get(i + 1) == Some(&'\'') => {
+                    value.push('\'');
+                    i += 2;
+                }
+                '\'' => return Some((value, chars[i + 1..].iter().collect())),
+                c => {
+                    value.push(c);
+                    i += 1;
+                }
+            }
+        }
+        None
+    }
+
+    const HOSTILE: &[&str] = &[
+        "\\",
+        "a\\",
+        "\\\\",
+        "a\\\\\\",
+        "\\'",
+        "\\' OR 1=1 -- ",
+        "\\\\' OR 1=1 -- ",
+        "'; DROP TABLE users; -- \\",
+        "\\'; DROP TABLE users; --",
+        "x\\'\\'\\",
+        "C:\\temp\\",
+        "it's \\ fine",
+        "''\\''",
+    ];
+
+    #[test]
+    fn a_backslash_cannot_end_the_literal_on_any_database() {
+        for value in HOSTILE {
+            let out = format_parameter_for_sql(value, ParamType::String);
+            // Read either way, the literal is exactly the whole output: it
+            // ends at the last character and nothing is left over as SQL.
+            let (_, rest) = mysql_reads(&out).unwrap_or_else(|| panic!("open on MySQL: {out}"));
+            assert_eq!(rest, "", "MySQL runs {rest:?} from {out}");
+            let (seen, rest) =
+                standard_reads(&out).unwrap_or_else(|| panic!("open elsewhere: {out}"));
+            assert_eq!(rest, "", "standard SQL runs {rest:?} from {out}");
+            // Without a backslash before a quote or the end, a database that
+            // takes backslashes literally gets the value unchanged.
+            if !value.ends_with('\\') && !value.contains("\\'") {
+                assert_eq!(&seen, value);
+            }
+        }
+        // The case from the finding: a trailing backslash used to swallow
+        // the closing quote on MySQL.
+        assert_eq!(
+            format_parameter_for_sql("a\\", ParamType::String),
+            "'a\\\\'"
+        );
+        // Ordinary text is untouched.
+        assert_eq!(
+            format_parameter_for_sql("C:\\temp\\x", ParamType::Text),
+            "'C:\\temp\\x'"
+        );
+    }
+
+    #[test]
+    fn a_known_driver_gets_its_own_exact_escaping() {
+        for value in HOSTILE {
+            // MySQL: every backslash doubled, so the server reads the value
+            // back exactly.
+            let my = format_parameter_for_driver(value, ParamType::String, Some(&DbDriver::MySql));
+            assert_eq!(mysql_reads(&my), Some((value.to_string(), String::new())));
+            // Elsewhere backslashes are ordinary characters and stay single.
+            for driver in [DbDriver::Postgres, DbDriver::Sqlite, DbDriver::SqlServer] {
+                let out = format_parameter_for_driver(value, ParamType::String, Some(&driver));
+                assert_eq!(
+                    standard_reads(&out),
+                    Some((value.to_string(), String::new()))
+                );
+            }
+        }
+        assert_eq!(
+            format_parameter_for_driver("a\\'b", ParamType::Text, Some(&DbDriver::MySql)),
+            "'a\\\\''b'"
+        );
+        assert_eq!(
+            format_parameter_for_driver("a\\'b", ParamType::Text, Some(&DbDriver::Postgres)),
+            "'a\\''b'"
+        );
+    }
+
+    #[test]
+    fn a_number_that_is_not_a_number_is_quoted_instead_of_inlined() {
+        // Validation normally stops these, but a default value is never
+        // type checked before it is substituted.
+        assert_eq!(
+            format_parameter_for_sql("1; DROP TABLE users", ParamType::Integer),
+            "'1; DROP TABLE users'"
+        );
+        assert_eq!(
+            format_parameter_for_sql("1.5 OR 1=1", ParamType::Decimal),
+            "'1.5 OR 1=1'"
+        );
+        assert_eq!(
+            format_parameter_for_sql("0' --", ParamType::Integer),
+            "'0'' --'"
+        );
+        assert_eq!(format_parameter_for_sql("-7", ParamType::Integer), "-7");
+        assert_eq!(
+            format_parameter_for_sql("-7.25", ParamType::Decimal),
+            "-7.25"
+        );
+        assert_eq!(format_parameter_for_sql("", ParamType::Integer), "");
+    }
+
+    #[test]
+    fn rendering_for_a_driver_escapes_values_and_defaults() {
+        let sql = "SELECT * FROM t WHERE name = {{name}} AND n = {{n:integer}}";
+        let mut t = template("t", sql, None);
+        t.parameters = sync_parameters(sql, &[]);
+        t.parameters[1].default_value = Some("1 OR 1=1".to_string());
+        let mut values = HashMap::new();
+        values.insert("name".to_string(), "x\\".to_string());
+
+        assert_eq!(
+            render_template_for(&t, &values, Some(&DbDriver::MySql)),
+            "SELECT * FROM t WHERE name = 'x\\\\' AND n = '1 OR 1=1'"
+        );
+        assert_eq!(
+            render_template_for(&t, &values, Some(&DbDriver::Postgres)),
+            "SELECT * FROM t WHERE name = 'x\\' AND n = '1 OR 1=1'"
+        );
+        // With no driver the result is the one that is safe on both.
+        assert_eq!(
+            render_template(&t, &values),
+            "SELECT * FROM t WHERE name = 'x\\\\' AND n = '1 OR 1=1'"
+        );
+        assert_eq!(
+            preview_sql_for(&t, &values, Some(&DbDriver::MySql)),
+            "SELECT * FROM t WHERE name = 'x\\\\' AND n = {{n}}"
         );
     }
 

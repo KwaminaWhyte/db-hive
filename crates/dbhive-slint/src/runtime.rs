@@ -30,7 +30,16 @@ use std::sync::atomic::AtomicBool;
 pub fn handle() -> &'static tokio::runtime::Handle {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
+        // A desktop client waits on a few sockets; it does not need a worker
+        // per core or Tokio's 512 blocking threads. Each thread costs a
+        // stack and an allocator arena.
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 4);
         tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .max_blocking_threads(16)
             .enable_all()
             .thread_name("dbhive-worker")
             .build()

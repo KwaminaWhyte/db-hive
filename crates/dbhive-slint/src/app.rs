@@ -219,6 +219,26 @@ struct Ctx {
     window: slint::Weak<AppWindow>,
     state: Arc<Mutex<AppState>>,
     session: RefCell<Session>,
+    /// What the workspace grid was last built from. `refresh_workspace` runs
+    /// on every keystroke in the editor; the grid is rebuilt only when this
+    /// changes.
+    grid_built: RefCell<Option<GridKey>>,
+    /// The editor's colour layer, updated in place between keystrokes.
+    editor_lines: RefCell<sql_highlight::LineCache>,
+}
+
+/// Everything the workspace grid's columns and rows depend on.
+#[derive(PartialEq)]
+struct GridKey {
+    tab: u64,
+    run_seq: u64,
+    /// The result itself: its allocation and size, so a result replaced
+    /// without a new run (a table page reversed in place, say) still counts.
+    result: (usize, usize, usize),
+    elapsed_ms: Option<u64>,
+    capped_at: Option<usize>,
+    filter: String,
+    sort: Option<(usize, bool)>,
 }
 
 impl Ctx {
@@ -737,6 +757,7 @@ impl Ctx {
         w.set_workspace_active_tab(ws.tabs.active_index().map_or(-1, |i| i as i32));
 
         let empty_grid = || {
+            *self.grid_built.borrow_mut() = None;
             w.set_workspace_columns(ModelRc::new(
                 VecModel::from(Vec::<crate::GridColumn>::new()),
             ));
@@ -773,11 +794,11 @@ impl Ctx {
         let dark = w.global::<Theme>().get_dark();
         // Wrapped to the column count the editor reported, so the colour
         // layer's rows line up with the text's.
-        w.set_workspace_editor_lines(sql_highlight::to_model_wrapped(
-            &tab.sql,
-            dark,
-            s.query_tools.wrap_columns(),
-        ));
+        {
+            let mut lines = self.editor_lines.borrow_mut();
+            lines.update(&tab.sql, dark, s.query_tools.wrap_columns());
+            w.set_workspace_editor_lines(lines.model());
+        }
         w.set_workspace_running(tab.running);
         w.set_workspace_rows_error(tab.error.as_deref().unwrap_or("").into());
         w.set_workspace_result_title(
@@ -818,6 +839,30 @@ impl Ctx {
         };
         w.set_workspace_result_message(message.as_str().into());
 
+        // A table tab with pending edits draws the page with them applied.
+        // That is one page of rows and changes with every edit, so it is
+        // always rebuilt.
+        let overlay = row_edit::overlay(tab);
+        let key = GridKey {
+            tab: tab.id,
+            run_seq: tab.run_seq,
+            result: (
+                result.rows.as_ptr() as usize,
+                result.rows.len(),
+                result.columns.len(),
+            ),
+            elapsed_ms: tab.elapsed_ms,
+            capped_at: tab.capped_at,
+            filter: tab.grid.filter.clone(),
+            sort: tab.grid.sort,
+        };
+        // Typing in the editor lands here on every key. Filtering, sorting
+        // and laying out up to 50,000 rows again for an unchanged grid made
+        // typing slow and reset the grid's scroll position.
+        if overlay.is_none() && self.grid_built.borrow().as_ref() == Some(&key) {
+            return;
+        }
+
         let widths = vec![workspace_model::DEFAULT_COLUMN_WIDTH; result.columns.len()];
         let numeric = dbhive_ui_model::results_grid::numeric_columns(result);
         let (columns, total_width) = layout_columns_aligned(&result.columns, &widths, &numeric);
@@ -825,22 +870,20 @@ impl Ctx {
         w.set_workspace_grid_width(total_width);
 
         let order = visible_rows(result, &tab.grid);
-        let visible = dbhive_core::drivers::QueryResult {
-            columns: result.columns.clone(),
-            rows: order.iter().map(|&i| result.rows[i].clone()).collect(),
-            rows_affected: None,
-        };
-        let ordered = workspace_model::to_grid_rows(&visible);
-        // A table tab with pending edits draws the page with them applied.
-        let rows_model = match row_edit::overlay(tab) {
+        let visible_count = order.len();
+        let rows_model = match overlay {
             Some((rows, marks)) => {
+                *self.grid_built.borrow_mut() = None;
                 LazyRows::with_marks(std::rc::Rc::new(rows), std::rc::Rc::new(marks))
             }
-            None => LazyRows::new(std::rc::Rc::new(ordered)),
+            None => {
+                *self.grid_built.borrow_mut() = Some(key);
+                LazyRows::from_result(result.clone(), std::rc::Rc::new(order))
+            }
         };
         w.set_workspace_rows(ModelRc::new(rows_model));
         w.set_workspace_row_count(result.rows.len() as i32);
-        w.set_workspace_visible_row_count(order.len() as i32);
+        w.set_workspace_visible_row_count(visible_count as i32);
     }
 
     fn open_workspace(self: &Rc<Self>, profile: ConnectionProfile) {
@@ -1730,6 +1773,8 @@ pub(crate) fn build_window(
         window: window.as_weak(),
         state: state.clone(),
         session: RefCell::new(Session::default()),
+        grid_built: RefCell::new(None),
+        editor_lines: RefCell::new(sql_highlight::LineCache::default()),
     });
 
     if let Some(e) = load_error {

@@ -29,7 +29,8 @@ pub struct Tab {
     /// schema's tables). `None` means the workspace's current schema.
     pub schema: Option<String>,
     pub sql: String,
-    pub result: Option<QueryResult>,
+    /// Shared, not copied: the grid's row model reads cells straight from it.
+    pub result: Option<std::sync::Arc<QueryResult>>,
     pub grid: GridState,
     pub error: Option<String>,
     pub running: bool,
@@ -283,7 +284,7 @@ impl Tabs {
                     r.rows.truncate(limit);
                     t.capped_at = Some(limit);
                 }
-                t.result = Some(r);
+                t.result = Some(std::sync::Arc::new(r));
                 t.error = None;
             }
             Err(e) => {

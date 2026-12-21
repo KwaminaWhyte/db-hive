@@ -81,6 +81,17 @@ pub fn font_options(names: impl IntoIterator<Item = String>) -> Vec<String> {
     out
 }
 
+/// Whether a family's name says it is fixed-width. Font files do not always
+/// set their fixed-pitch flag (Monaco does not), so the editor's picker
+/// accepts a family when either the flag or its name says so.
+pub fn looks_monospace(family: &str) -> bool {
+    let name = family.to_lowercase();
+    const HINTS: [&str; 9] = [
+        "mono", "monaco", "courier", "consol", " code", "terminal", "fixed", "menlo", "hack",
+    ];
+    HINTS.iter().any(|h| name.contains(h))
+}
+
 /// One row of a wrapped line: its pieces and the column each starts at,
 /// counted from the row's left edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +167,24 @@ mod tests {
 
     fn line(parts: &[(&str, u8)]) -> Vec<(String, u8)> {
         parts.iter().map(|(t, k)| (t.to_string(), *k)).collect()
+    }
+
+    #[test]
+    fn fixed_width_families_are_recognised_by_name() {
+        for name in [
+            "Monaco",
+            "SF Mono",
+            "Courier",
+            "Consolas",
+            "Fira Code",
+            "Menlo",
+            "Hack",
+        ] {
+            assert!(looks_monospace(name), "{name}");
+        }
+        for name in ["Helvetica", "Inter", "Georgia", "Codec Pro"] {
+            assert!(!looks_monospace(name), "{name}");
+        }
     }
 
     #[test]

@@ -91,8 +91,27 @@ fn with_saved<T>(f: impl FnOnce(&mut Saved) -> T) -> T {
 
 /// The app's entry point: the first window, then the event loop, then one
 /// last save for every window still open.
+/// Pick the renderer before the first window exists: Slint reads
+/// `SLINT_BACKEND` once, when it creates its backend. The GPU renderer is the
+/// default; Settings > Appearance > Low memory rendering asks for the CPU
+/// one. An explicit `SLINT_BACKEND` in the environment wins.
+fn choose_renderer() {
+    if std::env::var_os("SLINT_BACKEND").is_some() {
+        return;
+    }
+    let low_memory = dbhive_core::settings::load()
+        .map(|s| s.theme.low_memory_rendering)
+        .unwrap_or(false);
+    if low_memory {
+        // Safe: `run` calls this before it starts any thread.
+        std::env::set_var("SLINT_BACKEND", "winit-software");
+    }
+}
+
 pub fn run() -> Result<(), slint::PlatformError> {
     install_panic_hook();
+    // Before any other thread exists: it may set an environment variable.
+    choose_renderer();
     // Read off the UI thread; Settings lists them once they are in.
     crate::font_list::preload();
 

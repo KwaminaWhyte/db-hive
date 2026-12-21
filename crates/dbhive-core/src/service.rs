@@ -96,6 +96,8 @@ pub async fn connect(
         timeout: Some(30),
         require_tls: matches!(profile.driver, DbDriver::Supabase | DbDriver::Neon)
             || (profile.driver.is_postgres_compatible() && profile.ssl_mode == SslMode::Require),
+        ssl_mode: profile.ssl_mode.clone(),
+        tls_server_name: profile.ssh_tunnel.as_ref().map(|_| profile.host.clone()),
     };
 
     let connected: Result<Arc<dyn DatabaseDriver>, DbError> = match profile.driver {
@@ -269,6 +271,8 @@ pub async fn switch_database(
         timeout: Some(30),
         require_tls: matches!(profile.driver, DbDriver::Supabase | DbDriver::Neon)
             || (profile.driver.is_postgres_compatible() && profile.ssl_mode == SslMode::Require),
+        ssl_mode: profile.ssl_mode.clone(),
+        tls_server_name: profile.ssh_tunnel.as_ref().map(|_| profile.host.clone()),
     };
 
     let new_connection: Arc<dyn DatabaseDriver> = match profile.driver {

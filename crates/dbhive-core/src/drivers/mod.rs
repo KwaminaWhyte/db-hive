@@ -7,7 +7,9 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{DatabaseInfo, DbError, ForeignKeyInfo, SchemaInfo, TableInfo, TableSchema};
+use crate::models::{
+    DatabaseInfo, DbError, ForeignKeyInfo, SchemaInfo, SslMode, TableInfo, TableSchema,
+};
 
 pub mod mongodb;
 pub mod mysql;
@@ -53,8 +55,73 @@ pub struct ConnectionOptions {
     /// Connection timeout in seconds
     pub timeout: Option<u64>,
 
-    /// Whether to require TLS/SSL
+    /// Whether to require TLS/SSL regardless of [`ssl_mode`](Self::ssl_mode).
+    /// Set for hosted services that only accept encrypted connections.
     pub require_tls: bool,
+
+    /// The profile's SSL mode. Drivers read it through
+    /// [`effective_ssl_mode`](Self::effective_ssl_mode), never directly.
+    pub ssl_mode: SslMode,
+
+    /// The database server's real host name, when `host` is not it.
+    ///
+    /// Set when the connection goes through an SSH tunnel: `host` is then the
+    /// tunnel's local address (`127.0.0.1`), and a certificate must be
+    /// verified against the name the user typed, not the loopback address.
+    /// `None` means `host` is the real name.
+    pub tls_server_name: Option<String>,
+}
+
+impl ConnectionOptions {
+    /// The SSL mode a driver must honour: `Require` when
+    /// [`require_tls`](Self::require_tls) forces it, otherwise the profile's
+    /// own mode.
+    ///
+    /// The model has no verify-ca / verify-full modes, so drivers treat the
+    /// three modes like this:
+    /// - `Disable`: never encrypt.
+    /// - `Prefer`: encrypt when the server offers it, without verifying the
+    ///   certificate. A mode that is willing to fall back to plaintext gains
+    ///   nothing from verification, and skipping it keeps self-signed local
+    ///   servers reachable.
+    /// - `Require`: encrypt or fail, and verify the server certificate.
+    ///
+    /// Drivers without an "encrypt when offered" negotiation (MongoDB,
+    /// Redis) connect in plaintext for `Prefer`.
+    pub fn effective_ssl_mode(&self) -> SslMode {
+        if self.require_tls {
+            SslMode::Require
+        } else {
+            self.ssl_mode.clone()
+        }
+    }
+
+    /// The host name a server certificate is verified against: the real
+    /// server name when the connection is tunnelled, otherwise `host`.
+    pub fn tls_host(&self) -> &str {
+        self.tls_server_name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.host)
+    }
+}
+
+/// Percent-encode `value` for the userinfo or path part of a connection URL.
+///
+/// Everything except the RFC 3986 unreserved characters is encoded, so a
+/// password containing `@`, `/`, `:`, `?`, `#` or `%` cannot change which
+/// host, port or database the URL parses to.
+pub(crate) fn percent_encode_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            other => out.push_str(&format!("%{:02X}", other)),
+        }
+    }
+    out
 }
 
 /// Why a transaction did not commit: which statement failed (0-based, in the

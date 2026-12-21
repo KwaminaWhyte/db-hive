@@ -6,19 +6,14 @@
 use async_trait::async_trait;
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
 use futures_util::TryStreamExt;
+use tokio_postgres::config::SslMode as PgSslMode;
 use tokio_postgres::NoTls;
 
 use super::{ConnectionOptions, DatabaseDriver, QueryResult, TransactionFailure, MAX_RESULT_ROWS};
 use crate::models::{
-    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, TableInfo,
+    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, SslMode, TableInfo,
     TableSchema,
 };
-
-/// Quote a PostgreSQL identifier to prevent SQL injection.
-/// Doubles any embedded double-quotes, then wraps in double-quotes.
-fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
-}
 
 /// Count the top-level SQL statements in `sql` (PERF-11).
 ///
@@ -164,33 +159,84 @@ pub struct PostgresDriver {
 const POOL_MAX_SIZE: usize = 8;
 
 impl PostgresDriver {
-    /// Build PostgreSQL connection string from options
-    fn build_connection_string(opts: &ConnectionOptions) -> String {
-        let mut parts = vec![
-            format!("host={}", opts.host),
-            format!("port={}", opts.port),
-            format!("user={}", opts.username),
-        ];
+    /// Build the connection config from options.
+    ///
+    /// Every value goes through a typed setter. Nothing is formatted into a
+    /// `key=value` string, so a database name such as `x host=evil` stays a
+    /// database name and cannot add or replace a connection parameter.
+    ///
+    /// An empty user, password or database is left unset, as before.
+    fn build_config(opts: &ConnectionOptions) -> tokio_postgres::Config {
+        let mut config = tokio_postgres::Config::new();
 
-        if let Some(password) = &opts.password {
-            if !password.is_empty() {
-                // Quote password to handle special characters and spaces
-                let escaped = password.replace('\\', "\\\\").replace('\'', "\\'");
-                parts.push(format!("password='{}'", escaped));
+        // Through an SSH tunnel `host` is the tunnel's local address. Like
+        // libpq's `hostaddr`, the socket goes to that address while `host`
+        // stays the server's real name, which is what the certificate is
+        // verified against. No lookup is done on the name.
+        match (
+            opts.tls_server_name.as_deref().filter(|n| !n.is_empty()),
+            opts.host.parse::<std::net::IpAddr>(),
+        ) {
+            (Some(name), Ok(addr)) => {
+                config.host(name);
+                config.hostaddr(addr);
+            }
+            _ => {
+                config.host(&opts.host);
             }
         }
+        config.port(opts.port);
 
-        if let Some(database) = &opts.database {
-            if !database.is_empty() {
-                parts.push(format!("dbname={}", database));
-            }
+        if !opts.username.is_empty() {
+            config.user(&opts.username);
+        }
+
+        if let Some(password) = opts.password.as_deref().filter(|p| !p.is_empty()) {
+            config.password(password);
+        }
+
+        if let Some(database) = opts.database.as_deref().filter(|d| !d.is_empty()) {
+            config.dbname(database);
         }
 
         if let Some(timeout) = opts.timeout {
-            parts.push(format!("connect_timeout={}", timeout));
+            config.connect_timeout(std::time::Duration::from_secs(timeout));
         }
 
-        parts.join(" ")
+        // Require has no plaintext fallback: without this the client would
+        // quietly continue unencrypted when the server declines TLS.
+        config.ssl_mode(match opts.effective_ssl_mode() {
+            SslMode::Disable => PgSslMode::Disable,
+            SslMode::Prefer => PgSslMode::Prefer,
+            SslMode::Require => PgSslMode::Require,
+        });
+
+        config
+    }
+
+    /// The TLS connector for an SSL mode, or `None` for `Disable`.
+    ///
+    /// `Require` verifies the certificate chain and host name against the
+    /// system trust store. `Prefer` does not verify: it already accepts a
+    /// plaintext connection, so verification would add no protection and
+    /// would lock out servers with a self-signed certificate.
+    fn tls_connector(
+        mode: &SslMode,
+    ) -> Result<Option<postgres_native_tls::MakeTlsConnector>, DbError> {
+        let mut builder = native_tls::TlsConnector::builder();
+        match mode {
+            SslMode::Disable => return Ok(None),
+            SslMode::Prefer => {
+                builder
+                    .danger_accept_invalid_certs(true)
+                    .danger_accept_invalid_hostnames(true);
+            }
+            SslMode::Require => {}
+        }
+        let connector = builder
+            .build()
+            .map_err(|e| DbError::ConnectionError(format!("TLS init failed: {}", e)))?;
+        Ok(Some(postgres_native_tls::MakeTlsConnector::new(connector)))
     }
 
     /// Acquire a pooled client.
@@ -463,25 +509,18 @@ impl DatabaseDriver for PostgresDriver {
     where
         Self: Sized,
     {
-        let connection_string = Self::build_connection_string(&opts);
-
-        let pg_config: tokio_postgres::Config = connection_string
-            .parse()
-            .map_err(|e| DbError::ConnectionError(format!("Failed to parse config: {}", e)))?;
+        let pg_config = Self::build_config(&opts);
 
         let mgr_config = ManagerConfig {
             recycling_method: RecyclingMethod::Fast,
         };
 
-        // Build the connection manager, preserving the TLS vs NoTls
-        // branching. The deadpool `Manager` is generic over the TLS connector,
-        // so each branch produces a differently-typed `Pool::builder` chain;
-        // both arms still yield a `deadpool_postgres::Pool`.
-        let pool = if opts.require_tls {
-            let connector = native_tls::TlsConnector::builder()
-                .build()
-                .map_err(|e| DbError::ConnectionError(format!("TLS init failed: {}", e)))?;
-            let tls = postgres_native_tls::MakeTlsConnector::new(connector);
+        // The deadpool `Manager` is generic over the TLS connector, so each
+        // branch produces a differently-typed `Pool::builder` chain; both
+        // arms still yield a `deadpool_postgres::Pool`. Whether TLS is
+        // attempted, required or skipped is decided by the config's SSL mode
+        // (see `build_config`); the connector only supplies the handshake.
+        let pool = if let Some(tls) = Self::tls_connector(&opts.effective_ssl_mode())? {
             let manager = Manager::from_config(pg_config, tls, mgr_config);
             Pool::builder(manager)
                 .max_size(POOL_MAX_SIZE)
@@ -579,23 +618,21 @@ impl DatabaseDriver for PostgresDriver {
             .map_err(|e| DbError::QueryError(pg_message(&e)))?;
         futures_util::pin_mut!(stream);
 
-        let mut rows: Vec<tokio_postgres::Row> = Vec::new();
+        // Each wire row is converted and dropped inside the loop, so the
+        // result is held once (as JSON) rather than twice.
+        let mut data: Vec<Vec<serde_json::Value>> = Vec::new();
         while let Some(row) = stream
             .try_next()
             .await
             .map_err(|e| DbError::QueryError(pg_message(&e)))?
         {
-            rows.push(row);
-            if rows.len() > MAX_RESULT_ROWS {
+            data.push(Self::row_to_json_vec(&row));
+            if data.len() > MAX_RESULT_ROWS {
                 // Cap reached: stop fetching. Dropping the stream
                 // discards the remainder of the result set.
                 break;
             }
         }
-
-        // Convert rows to JSON
-        let data: Vec<Vec<serde_json::Value>> =
-            rows.iter().map(|row| Self::row_to_json_vec(row)).collect();
 
         Ok(QueryResult::with_data(columns, data))
     }
@@ -711,21 +748,27 @@ impl DatabaseDriver for PostgresDriver {
 
     async fn get_tables(&self, schema: &str) -> Result<Vec<TableInfo>, DbError> {
         // Single query that fetches tables, views, and materialized views along with
-        // row count estimates. Uses GREATEST(n_live_tup, reltuples, 0) to pick the
-        // best available estimate:
+        // row count estimates. The estimate comes from the catalog only, so
+        // listing a schema never scans a table:
         //   - pg_stat_user_tables.n_live_tup: updated by INSERT/UPDATE/DELETE operations
-        //   - pg_class.reltuples: updated by VACUUM/ANALYZE (can be -1 if never analyzed)
-        // Views and materialized views get NULL row counts.
+        //   - pg_class.reltuples: updated by VACUUM/ANALYZE (-1 if never analyzed)
+        // The larger of the two is used. A table that was never analyzed and
+        // has no live-tuple statistics has no estimate and reports NULL
+        // rather than being counted. Views and materialized views get NULL.
         let query = r#"
             SELECT
                 t.schemaname AS schema,
                 t.tablename AS name,
                 'TABLE' AS table_type,
-                GREATEST(
-                    COALESCE(s.n_live_tup, 0),
-                    COALESCE(c.reltuples::bigint, 0),
-                    0
-                ) AS row_count
+                CASE
+                    WHEN COALESCE(c.reltuples, -1) < 0 AND COALESCE(s.n_live_tup, 0) = 0
+                        THEN NULL
+                    ELSE GREATEST(
+                        COALESCE(s.n_live_tup, 0),
+                        COALESCE(c.reltuples::bigint, 0),
+                        0
+                    )
+                END AS row_count
             FROM pg_tables t
             LEFT JOIN pg_stat_user_tables s
                 ON s.schemaname = t.schemaname AND s.relname = t.tablename
@@ -765,7 +808,7 @@ impl DatabaseDriver for PostgresDriver {
             .await
             .map_err(|e| DbError::QueryError(format!("Failed to fetch tables: {}", e)))?;
 
-        let mut tables: Vec<TableInfo> = rows
+        let tables: Vec<TableInfo> = rows
             .iter()
             .map(|row| {
                 let table_schema: String = row.get(0);
@@ -781,45 +824,6 @@ impl DatabaseDriver for PostgresDriver {
                 }
             })
             .collect();
-
-        // For tables where the estimate is still 0, run an actual COUNT(*).
-        // This handles newly created tables that haven't been analyzed yet and
-        // have no DML statistics. We only do this for tables (not views) and
-        // collect the names first to avoid holding references across await.
-        let zero_count_tables: Vec<String> = tables
-            .iter()
-            .filter(|t| t.table_type == "TABLE" && t.row_count == Some(0))
-            .map(|t| t.name.clone())
-            .collect();
-
-        // Collapse the per-table COUNT(*) into a single round-trip: one
-        // UNION ALL of `SELECT 'name', COUNT(*)` instead of N sequential
-        // query_one() calls. `'...'` escapes the name as a string literal;
-        // quote_ident() handles the FROM identifier.
-        if !zero_count_tables.is_empty() {
-            let union = zero_count_tables
-                .iter()
-                .map(|name| {
-                    format!(
-                        "SELECT '{}' AS n, COUNT(*) AS c FROM {}.{}",
-                        name.replace('\'', "''"),
-                        quote_ident(schema),
-                        quote_ident(name)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" UNION ALL ");
-
-            if let Ok(rows) = client.query(&union, &[]).await {
-                for row in &rows {
-                    let name: String = row.get(0);
-                    let actual_count: i64 = row.get(1);
-                    if let Some(table) = tables.iter_mut().find(|t| t.name == name) {
-                        table.row_count = Some(actual_count.max(0) as u64);
-                    }
-                }
-            }
-        }
 
         Ok(tables)
     }
@@ -1056,68 +1060,126 @@ impl DatabaseDriver for PostgresDriver {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_connection_string_builder() {
-        let opts = ConnectionOptions {
+    use tokio_postgres::config::Host;
+
+    fn opts(password: Option<&str>, database: Option<&str>) -> ConnectionOptions {
+        ConnectionOptions {
             host: "localhost".to_string(),
             port: 5432,
             username: "postgres".to_string(),
-            password: Some("secret".to_string()),
-            database: Some("testdb".to_string()),
+            password: password.map(str::to_string),
+            database: database.map(str::to_string),
             timeout: Some(30),
             require_tls: false,
-        };
+            ssl_mode: SslMode::Disable,
+            tls_server_name: None,
+        }
+    }
 
-        let conn_str = PostgresDriver::build_connection_string(&opts);
+    /// Through a tunnel the socket goes to the tunnel address while the name
+    /// used for certificate verification is the real server's.
+    #[test]
+    fn test_config_tunnel_keeps_the_real_host_name_for_tls() {
+        let mut o = opts(None, None);
+        o.host = "127.0.0.1".to_string();
+        o.port = 50123;
+        o.tls_server_name = Some("db.example.com".to_string());
+        let config = PostgresDriver::build_config(&o);
 
-        assert!(conn_str.contains("host=localhost"));
-        assert!(conn_str.contains("port=5432"));
-        assert!(conn_str.contains("user=postgres"));
-        assert!(conn_str.contains("password='secret'"));
-        assert!(conn_str.contains("dbname=testdb"));
-        assert!(conn_str.contains("connect_timeout=30"));
+        assert_eq!(
+            config.get_hosts(),
+            &[Host::Tcp("db.example.com".to_string())]
+        );
+        assert_eq!(
+            config.get_hostaddrs(),
+            &["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]
+        );
+        assert_eq!(config.get_ports(), &[50123]);
+
+        // Without a tunnel nothing changes.
+        let plain = PostgresDriver::build_config(&opts(None, None));
+        assert_eq!(plain.get_hosts(), &[Host::Tcp("localhost".to_string())]);
+        assert!(plain.get_hostaddrs().is_empty());
     }
 
     #[test]
-    fn test_connection_string_empty_password_excluded() {
-        let opts = ConnectionOptions {
-            host: "localhost".to_string(),
-            port: 5432,
-            username: "postgres".to_string(),
-            password: Some("".to_string()),
-            database: Some("testdb".to_string()),
-            timeout: None,
-            require_tls: false,
-        };
+    fn test_config_builder() {
+        let config = PostgresDriver::build_config(&opts(Some("secret"), Some("testdb")));
 
-        let conn_str = PostgresDriver::build_connection_string(&opts);
-
-        // Empty password must NOT appear in connection string to avoid
-        // corrupting subsequent parameters in libpq key-value format
-        assert!(!conn_str.contains("password="));
-        assert!(conn_str.contains("dbname=testdb"));
+        assert_eq!(config.get_hosts(), &[Host::Tcp("localhost".to_string())]);
+        assert_eq!(config.get_ports(), &[5432]);
+        assert_eq!(config.get_user(), Some("postgres"));
+        assert_eq!(config.get_password(), Some(&b"secret"[..]));
+        assert_eq!(config.get_dbname(), Some("testdb"));
+        assert_eq!(
+            config.get_connect_timeout(),
+            Some(&std::time::Duration::from_secs(30))
+        );
     }
 
     #[test]
-    fn test_connection_string_without_optional_fields() {
-        let opts = ConnectionOptions {
-            host: "localhost".to_string(),
-            port: 5432,
-            username: "postgres".to_string(),
-            password: None,
-            database: None,
-            timeout: None,
-            require_tls: false,
-        };
+    fn test_config_empty_password_and_database_are_unset() {
+        let config = PostgresDriver::build_config(&opts(Some(""), Some("")));
+        assert_eq!(config.get_password(), None);
+        assert_eq!(config.get_dbname(), None);
+    }
 
-        let conn_str = PostgresDriver::build_connection_string(&opts);
+    #[test]
+    fn test_config_without_optional_fields() {
+        let mut o = opts(None, None);
+        o.timeout = None;
+        let config = PostgresDriver::build_config(&o);
 
-        assert!(conn_str.contains("host=localhost"));
-        assert!(conn_str.contains("port=5432"));
-        assert!(conn_str.contains("user=postgres"));
-        assert!(!conn_str.contains("password="));
-        assert!(!conn_str.contains("dbname="));
-        assert!(!conn_str.contains("connect_timeout="));
+        assert_eq!(config.get_hosts(), &[Host::Tcp("localhost".to_string())]);
+        assert_eq!(config.get_user(), Some("postgres"));
+        assert_eq!(config.get_password(), None);
+        assert_eq!(config.get_dbname(), None);
+        assert_eq!(config.get_connect_timeout(), None);
+    }
+
+    /// Values that would have added parameters to a `key=value` string are
+    /// now plain values of the field they were typed into.
+    #[test]
+    fn test_config_values_cannot_inject_parameters() {
+        let mut o = opts(
+            Some("p' host=evil.example sslmode=disable"),
+            Some("x host=evil.example port=1 sslmode=disable"),
+        );
+        o.username = "u host=evil.example".to_string();
+        o.ssl_mode = SslMode::Require;
+        let config = PostgresDriver::build_config(&o);
+
+        assert_eq!(config.get_hosts(), &[Host::Tcp("localhost".to_string())]);
+        assert_eq!(config.get_ports(), &[5432]);
+        assert_eq!(config.get_user(), Some("u host=evil.example"));
+        assert_eq!(
+            config.get_password(),
+            Some(&b"p' host=evil.example sslmode=disable"[..])
+        );
+        assert_eq!(
+            config.get_dbname(),
+            Some("x host=evil.example port=1 sslmode=disable")
+        );
+        assert_eq!(config.get_ssl_mode(), PgSslMode::Require);
+    }
+
+    #[test]
+    fn test_ssl_mode_reaches_the_config_and_connector() {
+        for (mode, forced, expected, has_connector) in [
+            (SslMode::Disable, false, PgSslMode::Disable, false),
+            (SslMode::Prefer, false, PgSslMode::Prefer, true),
+            (SslMode::Require, false, PgSslMode::Require, true),
+            // require_tls (Supabase, Neon) wins over the profile mode.
+            (SslMode::Disable, true, PgSslMode::Require, true),
+        ] {
+            let mut o = opts(None, None);
+            o.ssl_mode = mode;
+            o.require_tls = forced;
+            let config = PostgresDriver::build_config(&o);
+            assert_eq!(config.get_ssl_mode(), expected);
+            let connector = PostgresDriver::tls_connector(&o.effective_ssl_mode()).unwrap();
+            assert_eq!(connector.is_some(), has_connector);
+        }
     }
 
     #[test]

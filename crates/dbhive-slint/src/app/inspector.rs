@@ -156,7 +156,7 @@ impl Ctx {
             .unwrap_or(false);
         if backward {
             if let Some(result) = tab.result.as_mut() {
-                result.rows.reverse();
+                std::sync::Arc::make_mut(result).rows.reverse();
             }
         }
         if let (Some(view), Some(result)) = (tab.inspector.as_mut(), tab.result.as_ref()) {
@@ -271,7 +271,7 @@ impl Ctx {
             inspector, result, ..
         } = tab;
         let v = inspector.as_mut()?;
-        Some((id, f(v, result.as_ref())))
+        Some((id, f(v, result.as_deref())))
     }
 
     /// Re-project just the inspector, for edits that must not rebuild the
@@ -493,7 +493,7 @@ pub(super) fn project(w: &AppWindow, ws: &Workspace, tab: &Tab) {
         return;
     };
     let b = w.global::<InspectorBridge>();
-    let page = tab.result.as_ref();
+    let page = tab.result.as_deref();
     let shown = page.map(|r| r.rows.len()).unwrap_or(0);
 
     b.set_view(if v.view == View::Structure { 1 } else { 0 });

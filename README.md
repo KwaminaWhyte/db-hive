@@ -2,7 +2,7 @@
 
 > A database client that is one native Rust binary. No WebView, no Node, no bundler.
 
-![Version](https://img.shields.io/badge/version-0.22.0-blue)
+![Version](https://img.shields.io/badge/version-0.23.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 
@@ -228,7 +228,10 @@ built, what was verified and what is still open.
    never written to the JSON stores, a log, a toast or a view.
 2. **SQL** is built from quoted identifiers and escaped literals, never by
    concatenating user text.
-3. **Network**: TLS for database connections and SSH tunnelling for remote hosts.
+3. **Network**: each connection's SSL mode decides encryption. Prefer (the
+   default) uses TLS when the server offers it without checking the
+   certificate; Require insists on TLS and a trusted certificate. SSH
+   tunnelling is available for remote hosts.
 4. **Plugins** run JavaScript on `boa_engine` in a sandbox and describe their
    UI as data, so a plugin cannot draw arbitrary UI or reach outside its
    declared permissions.
@@ -236,6 +239,12 @@ built, what was verified and what is still open.
 ## Known limits
 
 - Update checks report a newer release and link to it; they do not install it.
+- Require does not work for MongoDB or Redis through an SSH tunnel, and no
+  driver can yet be told to trust one specific self-signed certificate.
+- SQL Server, MongoDB and Turso, and TLS on SQL Server and MongoDB, have not
+  been run against a live server.
+- A new SSH host's key is accepted on first connection without asking; a
+  changed key is refused.
 - Charts draw one series; there is no Pie chart or PNG export yet.
 - Foreign keys in the schema designer are set with dropdowns, not by dragging.
 - Switching database closes that database's open table tabs; query tabs stay.
@@ -272,4 +281,4 @@ Inspired by [Beekeeper Studio](https://www.beekeeperstudio.io/),
 
 ## License
 
-MIT.
+MIT. See [LICENSE](LICENSE).

@@ -736,7 +736,8 @@ impl Ctx {
             self.run_in_new_tab(&template.sql);
             return;
         }
-        let run = TemplateRun::new(&template);
+        let driver = self.session.borrow().workspace.driver.clone();
+        let run = TemplateRun::new(&template).for_driver(driver);
         if let Some(w) = self.window.upgrade() {
             let h = w.global::<HistoryState>();
             h.set_run_params(run_params(run.fields()));

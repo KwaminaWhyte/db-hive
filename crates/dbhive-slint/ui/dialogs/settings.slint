@@ -63,8 +63,11 @@ export struct SettingsData {
     ui-font-label: string,
     data-font-label: string,
     editor-font-label: string,
+    low-memory-rendering: bool,
     // "Default" first, then the installed families.
     font-options: [string],
+    // The same, fixed-width families only: what the editor can use.
+    mono-font-options: [string],
     line-numbers: bool,
     minimap: bool,
     word-wrap: bool,
@@ -91,6 +94,7 @@ export component SettingsDialog inherits Rectangle {
     callback startup-selected(int);
     callback default-connection-selected(int);
     callback toggle-auto-save-connections;
+    callback toggle-low-memory-rendering;
     callback toggle-auto-check-updates;
     callback update-interval-changed(string);
     callback toggle-auto-download;
@@ -363,6 +367,19 @@ export component SettingsDialog inherits Rectangle {
                             }
                             if root.data.section == 1: Card {
                                 VerticalLayout {
+                                SettingRow {
+                                    title: "Low memory rendering";
+                                        last: true;
+                                    description: "Draws with the processor instead of the graphics card. Uses much less memory; scrolling large results is slower. Takes effect the next time the app starts.";
+                                    Toggle {
+                                        checked: root.data.low-memory-rendering;
+                                        toggled => { root.toggle-low-memory-rendering(); }
+                                    }
+                                }
+                                }
+                            }
+                            if root.data.section == 1: Card {
+                                VerticalLayout {
                                     SettingRow {
                                         title: "Interface font";
                                         description: "Menus, labels and buttons.";
@@ -395,12 +412,12 @@ export component SettingsDialog inherits Rectangle {
                                     }
                                     SettingRow {
                                         title: "Editor font family";
-                                        description: "Also used for SQL and type names elsewhere. A proportional font falls back to the platform's monospace one.";
+                                        description: "Also used for SQL and type names elsewhere. Only fixed-width fonts are listed.";
                                         Dropdown {
                                             width: 250px;
                                             value: root.data.editor-font-label;
-                                            options: root.data.font-options;
-                                            selected(i) => { root.font-family-changed(i == 0 ? "" : root.data.font-options[i]); }
+                                            options: root.data.mono-font-options;
+                                            selected(i) => { root.font-family-changed(i == 0 ? "" : root.data.mono-font-options[i]); }
                                         }
                                     }
                                     SettingRow {

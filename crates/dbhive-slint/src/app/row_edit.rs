@@ -253,7 +253,7 @@ impl Ctx {
             inspector, result, ..
         } = tab;
         let v = inspector.as_mut()?;
-        Some((id, f(v, result.as_ref())))
+        Some((id, f(v, result.as_deref())))
     }
 
     /// Project the editing state, and redraw the grid when its rows changed.

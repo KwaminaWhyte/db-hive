@@ -286,6 +286,7 @@ export component AppWindow inherits Window {
     callback settings-default-connection-selected(int);
     callback settings-startup-selected(int);
     callback settings-toggle-auto-save-connections;
+    callback settings-toggle-low-memory-rendering;
     callback settings-toggle-auto-check-updates;
     callback settings-update-interval-changed(string);
     callback settings-toggle-auto-download;
@@ -872,6 +873,7 @@ export component AppWindow inherits Window {
                     default-connection-selected(i) => { root.settings-default-connection-selected(i); }
                     startup-selected(i) => { root.settings-startup-selected(i); }
                     toggle-auto-save-connections => { root.settings-toggle-auto-save-connections(); }
+                    toggle-low-memory-rendering => { root.settings-toggle-low-memory-rendering(); }
                     toggle-auto-check-updates => { root.settings-toggle-auto-check-updates(); }
                     update-interval-changed(t) => { root.settings-update-interval-changed(t); }
                     toggle-auto-download => { root.settings-toggle-auto-download(); }

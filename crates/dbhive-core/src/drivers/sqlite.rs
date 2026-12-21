@@ -296,9 +296,10 @@ impl DatabaseDriver for SqliteDriver {
                 .collect::<Result<_, _>>()
                 .map_err(|e| DbError::QueryError(format!("Failed to read table row: {}", e)))?;
 
-            // Row counts used to be one `SELECT COUNT(*)` per table inside this
-            // loop (N+1 prepares + scans). Collapse them into a single UNION ALL
-            // query so the whole schema is counted in one prepared statement.
+            // Exact row counts, shown beside each table in the sidebar. The
+            // file is local, so counting is acceptable here (unlike a remote
+            // server), and one UNION ALL query counts the whole schema in a
+            // single prepared statement rather than one query per table.
             let countable: Vec<&String> = raw
                 .iter()
                 .filter(|(_, t)| t.to_uppercase() == "TABLE")
@@ -578,6 +579,8 @@ mod tests {
                 database: Some(db_path.to_string_lossy().to_string()),
                 timeout: None,
                 require_tls: false,
+                ssl_mode: crate::models::SslMode::Disable,
+                tls_server_name: None,
             })
             .await
             .unwrap(),
@@ -620,6 +623,8 @@ mod tests {
             database: Some(db_path.to_str().unwrap().to_string()),
             timeout: None,
             require_tls: false,
+            ssl_mode: crate::models::SslMode::Disable,
+            tls_server_name: None,
         };
 
         let driver = SqliteDriver::connect(opts).await.unwrap();
@@ -666,6 +671,8 @@ mod tests {
             database: Some(db_path.to_str().unwrap().to_string()),
             timeout: None,
             require_tls: false,
+            ssl_mode: crate::models::SslMode::Disable,
+            tls_server_name: None,
         };
 
         let driver = SqliteDriver::connect(opts).await.unwrap();
@@ -725,6 +732,8 @@ mod transaction_tests {
             database: Some(path.to_string_lossy().to_string()),
             timeout: None,
             require_tls: false,
+            ssl_mode: crate::models::SslMode::Disable,
+            tls_server_name: None,
         })
         .await
         .unwrap();

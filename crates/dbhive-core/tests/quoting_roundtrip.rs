@@ -111,6 +111,8 @@ async fn sqlite_quoting_round_trips() {
         database: Some(path.to_string_lossy().to_string()),
         timeout: None,
         require_tls: false,
+        ssl_mode: dbhive_core::models::SslMode::Disable,
+        tls_server_name: None,
     })
     .await
     .unwrap();
@@ -127,6 +129,8 @@ fn server_opts(host: &str, port: u16, user: &str, database: Option<&str>) -> Con
         database: database.map(|s| s.to_string()),
         timeout: Some(10),
         require_tls: false,
+        ssl_mode: dbhive_core::models::SslMode::Disable,
+        tls_server_name: None,
     }
 }
 

@@ -5,14 +5,14 @@
 
 use async_trait::async_trait;
 use mysql_async::prelude::*;
-use mysql_async::{Conn, OptsBuilder, Pool};
+use mysql_async::{Conn, DriverError, OptsBuilder, Pool, SslOpts};
 use std::sync::Arc;
 
 use crate::drivers::{
     ConnectionOptions, DatabaseDriver, QueryResult, TransactionFailure, MAX_RESULT_ROWS,
 };
 use crate::models::{
-    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, TableInfo,
+    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, SslMode, TableInfo,
     TableSchema,
 };
 
@@ -33,6 +33,31 @@ pub struct MysqlDriver {
 impl MysqlDriver {
     fn map_mysql_error(err: mysql_async::Error) -> DbError {
         DbError::QueryError(err.to_string())
+    }
+
+    /// TLS options for a connection, or `None` for a plaintext one.
+    ///
+    /// `Require` verifies the certificate and host name. `Prefer` does not:
+    /// it already accepts plaintext (see `connect`), so verification would
+    /// add no protection and would lock out self-signed servers.
+    ///
+    /// Through an SSH tunnel the TCP connection goes to the tunnel's local
+    /// address, so the certificate is checked against the server's real name
+    /// (`tls_server_name`) instead.
+    fn ssl_opts_for(opts: &ConnectionOptions) -> Option<SslOpts> {
+        let ssl_opts = match opts.effective_ssl_mode() {
+            SslMode::Disable => return None,
+            SslMode::Prefer => SslOpts::default()
+                .with_danger_accept_invalid_certs(true)
+                .with_danger_skip_domain_validation(true),
+            SslMode::Require => SslOpts::default(),
+        };
+        Some(match &opts.tls_server_name {
+            Some(name) if !name.is_empty() => {
+                ssl_opts.with_danger_tls_hostname_override(Some(name.clone()))
+            }
+            _ => ssl_opts,
+        })
     }
 
     /// Check a connection out of the pool for one call (PERF-07).
@@ -68,7 +93,10 @@ impl DatabaseDriver for MysqlDriver {
         let password = opts.password.as_deref().unwrap_or("");
         let database = opts.database.as_deref().unwrap_or("mysql");
 
-        let opts_builder = OptsBuilder::default()
+        let mode = opts.effective_ssl_mode();
+        let ssl_opts = Self::ssl_opts_for(&opts);
+
+        let mut opts_builder = OptsBuilder::default()
             .ip_or_hostname(host)
             .tcp_port(port)
             .user(Some(user))
@@ -76,12 +104,36 @@ impl DatabaseDriver for MysqlDriver {
             .db_name(Some(database))
             .max_allowed_packet(Some(1073741824)); // 1GB: needed for large mysqldump imports
 
-        let pool = Pool::new(opts_builder.clone());
+        // mysql_async, once connected to a loopback address, asks the server
+        // for its Unix socket path and reconnects through that path. Through
+        // an SSH tunnel the address is loopback but the server is remote:
+        // the path is the remote machine's, and if a local MySQL happens to
+        // listen on the same path the driver would end up talking to the
+        // wrong server, unencrypted. Stay on the tunnel.
+        if opts.tls_server_name.is_some() {
+            opts_builder = opts_builder.prefer_socket(false);
+        }
+
+        let mut pool = Pool::new(opts_builder.clone().ssl_opts(ssl_opts.clone()));
 
         // Validate that we can actually establish a connection now, so
         // `connect()` still fails fast on bad credentials. The connection is
         // returned to the pool on drop.
-        let _ = pool.get_conn().await.map_err(Self::map_mysql_error)?;
+        match pool.get_conn().await {
+            Ok(_) => {}
+            // mysql_async has no "encrypt if available" mode: with SslOpts
+            // set it fails with this error when the server does not offer
+            // TLS. For Prefer that is the one case where plaintext is
+            // allowed, so reconnect without TLS. Require never gets here.
+            Err(mysql_async::Error::Driver(DriverError::NoClientSslFlagFromServer))
+                if ssl_opts.is_some() && mode == SslMode::Prefer =>
+            {
+                let _ = pool.disconnect().await;
+                pool = Pool::new(opts_builder.ssl_opts(None::<SslOpts>));
+                let _ = pool.get_conn().await.map_err(Self::map_mysql_error)?;
+            }
+            Err(e) => return Err(Self::map_mysql_error(e)),
+        }
 
         Ok(Self {
             pool: Arc::new(pool),
@@ -486,5 +538,54 @@ impl MysqlDriver {
                 ))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts(ssl_mode: SslMode, tls_server_name: Option<&str>) -> ConnectionOptions {
+        ConnectionOptions {
+            host: "127.0.0.1".to_string(),
+            port: 3306,
+            username: "root".to_string(),
+            password: None,
+            database: None,
+            timeout: None,
+            require_tls: false,
+            ssl_mode,
+            tls_server_name: tls_server_name.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn ssl_opts_follow_the_ssl_mode() {
+        assert!(MysqlDriver::ssl_opts_for(&opts(SslMode::Disable, None)).is_none());
+
+        let prefer = MysqlDriver::ssl_opts_for(&opts(SslMode::Prefer, None)).unwrap();
+        assert!(prefer.accept_invalid_certs());
+        assert!(prefer.skip_domain_validation());
+        assert_eq!(prefer.tls_hostname_override(), None);
+
+        // Require must verify the certificate and the host name.
+        let require = MysqlDriver::ssl_opts_for(&opts(SslMode::Require, None)).unwrap();
+        assert!(!require.accept_invalid_certs());
+        assert!(!require.skip_domain_validation());
+        assert_eq!(require.tls_hostname_override(), None);
+    }
+
+    /// Through a tunnel the certificate is checked against the real server
+    /// name, not the tunnel's loopback address.
+    #[test]
+    fn a_tunnelled_connection_verifies_against_the_real_host_name() {
+        let require =
+            MysqlDriver::ssl_opts_for(&opts(SslMode::Require, Some("db.example.com"))).unwrap();
+        assert_eq!(require.tls_hostname_override(), Some("db.example.com"));
+        assert!(!require.skip_domain_validation());
+
+        assert!(
+            MysqlDriver::ssl_opts_for(&opts(SslMode::Disable, Some("db.example.com"))).is_none()
+        );
     }
 }

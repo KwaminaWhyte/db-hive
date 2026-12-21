@@ -742,6 +742,8 @@ pub async fn test_profile(
         timeout: Some(30),
         require_tls: matches!(profile.driver, DbDriver::Supabase | DbDriver::Neon)
             || (profile.driver.is_postgres_compatible() && profile.ssl_mode == SslMode::Require),
+        ssl_mode: profile.ssl_mode.clone(),
+        tls_server_name: profile.ssh_tunnel.as_ref().map(|_| profile.host.clone()),
     };
 
     let result = dial(&profile.driver, opts).await;

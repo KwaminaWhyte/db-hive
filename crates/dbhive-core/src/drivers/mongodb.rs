@@ -12,9 +12,11 @@ use mongodb::{
 };
 use serde_json::Value as JsonValue;
 
-use super::{ConnectionOptions, DatabaseDriver, QueryResult, MAX_RESULT_ROWS};
+use super::{
+    percent_encode_component, ConnectionOptions, DatabaseDriver, QueryResult, MAX_RESULT_ROWS,
+};
 use crate::models::{
-    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, TableInfo,
+    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, SslMode, TableInfo,
     TableSchema,
 };
 
@@ -108,33 +110,67 @@ impl MongoDbDriver {
     }
 }
 
+impl MongoDbDriver {
+    /// Build the MongoDB connection URI.
+    ///
+    /// Format: `mongodb://username:password@host:port/database?options`, or
+    /// `mongodb://host:port/database` without authentication.
+    ///
+    /// The user name, password and database name are percent-encoded, so a
+    /// password containing `@`, `/`, `:` or `%` cannot change which host the
+    /// URI points at.
+    ///
+    /// MongoDB has no "encrypt if available" negotiation, so only `Require`
+    /// turns TLS on (`tls=true`, certificate verified); `Prefer` and
+    /// `Disable` connect without it.
+    ///
+    /// The driver verifies the certificate against the host in the URI and
+    /// offers no way to name a different one, so `tls_server_name` cannot be
+    /// honoured here: `Require` through an SSH tunnel is checked against the
+    /// tunnel's `127.0.0.1` and fails unless the certificate covers that
+    /// address.
+    fn build_connection_uri(opts: &ConnectionOptions, database_name: &str) -> String {
+        let mut uri = String::from("mongodb://");
+        let mut params: Vec<&str> = Vec::new();
+
+        if !opts.username.is_empty() {
+            uri.push_str(&percent_encode_component(&opts.username));
+            if let Some(password) = &opts.password {
+                uri.push(':');
+                uri.push_str(&percent_encode_component(password));
+            }
+            uri.push('@');
+            params.push("authSource=admin");
+        }
+
+        uri.push_str(&format!(
+            "{}:{}/{}",
+            opts.host,
+            opts.port,
+            percent_encode_component(database_name)
+        ));
+
+        if opts.effective_ssl_mode() == SslMode::Require {
+            params.push("tls=true");
+        }
+
+        if !params.is_empty() {
+            uri.push('?');
+            uri.push_str(&params.join("&"));
+        }
+        uri
+    }
+}
+
 #[async_trait]
 impl DatabaseDriver for MongoDbDriver {
     async fn connect(opts: ConnectionOptions) -> Result<Self, DbError>
     where
         Self: Sized,
     {
-        // Build MongoDB connection string
-        // Format: mongodb://username:password@host:port/database
-        // Or: mongodb://host:port/database (for no authentication)
         let database_name = opts.database.clone().unwrap_or_else(|| "test".to_string());
 
-        let connection_string = if opts.username.is_empty() {
-            // No authentication
-            format!("mongodb://{}:{}/{}", opts.host, opts.port, database_name)
-        } else if let Some(password) = &opts.password {
-            // Username and password authentication
-            format!(
-                "mongodb://{}:{}@{}:{}/{}?authSource=admin",
-                opts.username, password, opts.host, opts.port, database_name
-            )
-        } else {
-            // Username only (no password)
-            format!(
-                "mongodb://{}@{}:{}/{}?authSource=admin",
-                opts.username, opts.host, opts.port, database_name
-            )
-        };
+        let connection_string = Self::build_connection_uri(&opts, &database_name);
 
         // Connect to MongoDB
         let client = Client::with_uri_str(&connection_string)
@@ -477,5 +513,115 @@ impl DatabaseDriver for MongoDbDriver {
     async fn close(&self) -> Result<(), DbError> {
         // MongoDB driver handles cleanup automatically
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::options::{ClientOptions, ServerAddress, Tls};
+
+    fn opts(username: &str, password: Option<&str>, ssl_mode: SslMode) -> ConnectionOptions {
+        ConnectionOptions {
+            host: "db.example.com".to_string(),
+            port: 27017,
+            username: username.to_string(),
+            password: password.map(str::to_string),
+            database: Some("app".to_string()),
+            timeout: None,
+            require_tls: false,
+            ssl_mode,
+            tls_server_name: None,
+        }
+    }
+
+    fn the_host() -> Vec<ServerAddress> {
+        vec![ServerAddress::Tcp {
+            host: "db.example.com".to_string(),
+            port: Some(27017),
+        }]
+    }
+
+    #[test]
+    fn uri_without_authentication() {
+        let uri = MongoDbDriver::build_connection_uri(&opts("", None, SslMode::Disable), "app");
+        assert_eq!(uri, "mongodb://db.example.com:27017/app");
+    }
+
+    #[test]
+    fn uri_with_user_only_and_with_password() {
+        let uri = MongoDbDriver::build_connection_uri(&opts("root", None, SslMode::Disable), "app");
+        assert_eq!(
+            uri,
+            "mongodb://root@db.example.com:27017/app?authSource=admin"
+        );
+
+        let uri = MongoDbDriver::build_connection_uri(
+            &opts("root", Some("secret"), SslMode::Disable),
+            "app",
+        );
+        assert_eq!(
+            uri,
+            "mongodb://root:secret@db.example.com:27017/app?authSource=admin"
+        );
+    }
+
+    /// A password full of URL delimiters must come back out as the password,
+    /// with the host unchanged.
+    #[tokio::test]
+    async fn hostile_credentials_do_not_change_the_host() {
+        let password = "p@evil.example:1/x?tls=false#%2F%";
+        let user = "us:er@evil.example/";
+        let uri = MongoDbDriver::build_connection_uri(
+            &opts(user, Some(password), SslMode::Disable),
+            "app",
+        );
+        assert_eq!(
+            uri,
+            "mongodb://us%3Aer%40evil.example%2F:p%40evil.example%3A1%2Fx%3Ftls%3Dfalse%23%252F%25\
+             @db.example.com:27017/app?authSource=admin"
+        );
+
+        let parsed = ClientOptions::parse(&uri).await.unwrap();
+        assert_eq!(parsed.hosts, the_host());
+        let credential = parsed.credential.unwrap();
+        assert_eq!(credential.username.as_deref(), Some(user));
+        assert_eq!(credential.password.as_deref(), Some(password));
+        assert_eq!(parsed.default_database.as_deref(), Some("app"));
+        assert!(!matches!(parsed.tls, Some(Tls::Enabled(_))));
+    }
+
+    /// A database name cannot smuggle in options: it is encoded into the
+    /// path, and the driver then rejects it as a name instead of reading
+    /// `tls=false` as an option.
+    #[tokio::test]
+    async fn hostile_database_name_cannot_add_options() {
+        let o = opts("root", Some("secret"), SslMode::Require);
+        let uri = MongoDbDriver::build_connection_uri(&o, "app?tls=false&x=/");
+        assert_eq!(
+            uri,
+            "mongodb://root:secret@db.example.com:27017/app%3Ftls%3Dfalse%26x%3D%2F\
+             ?authSource=admin&tls=true"
+        );
+        assert!(ClientOptions::parse(&uri).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_require_turns_tls_on() {
+        for (mode, forced, expect_tls) in [
+            (SslMode::Disable, false, false),
+            (SslMode::Prefer, false, false),
+            (SslMode::Require, false, true),
+            (SslMode::Disable, true, true),
+        ] {
+            let mut o = opts("root", Some("secret"), mode);
+            o.require_tls = forced;
+            let uri = MongoDbDriver::build_connection_uri(&o, "app");
+            assert_eq!(uri.contains("tls=true"), expect_tls, "{uri}");
+
+            let parsed = ClientOptions::parse(&uri).await.unwrap();
+            assert_eq!(parsed.hosts, the_host());
+            assert_eq!(matches!(parsed.tls, Some(Tls::Enabled(_))), expect_tls);
+        }
     }
 }

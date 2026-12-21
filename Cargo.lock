@@ -1762,7 +1762,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "dbhive-core"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "arboard",
  "async-trait",
@@ -1801,12 +1801,12 @@ dependencies = [
 
 [[package]]
 name = "dbhive-slint"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "chrono",
  "dbhive-core",
  "dbhive-ui-model",
- "fontique",
+ "fontdb",
  "i-slint-backend-testing",
  "rfd",
  "rusqlite",
@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "dbhive-ui-model"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "chrono",
  "dbhive-core",
@@ -2451,12 +2451,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontconfig-parser"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371ed091fc542446597d799cc6fe2839f763edd49b89208b4cad2973674452dd"
+dependencies = [
+ "roxmltree",
+]
+
+[[package]]
 name = "fontdb"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f"
 dependencies = [
+ "fontconfig-parser",
  "log",
+ "memmap2",
  "slotmap",
  "tinyvec",
 ]
@@ -4996,6 +5007,7 @@ dependencies = [
  "keyed_priority_queue",
  "lru",
  "mysql_common",
+ "native-tls",
  "pem",
  "percent-encoding",
  "rand 0.9.5",
@@ -5004,6 +5016,7 @@ dependencies = [
  "socket2 0.5.10",
  "thiserror 2.0.20",
  "tokio",
+ "tokio-native-tls",
  "tokio-util",
  "twox-hash",
  "url",
@@ -6634,6 +6647,7 @@ dependencies = [
  "futures-util",
  "itertools 0.13.0",
  "itoa",
+ "native-tls",
  "num-bigint",
  "percent-encoding",
  "pin-project-lite",
@@ -6641,6 +6655,7 @@ dependencies = [
  "sha1_smol",
  "socket2 0.5.10",
  "tokio",
+ "tokio-native-tls",
  "tokio-util",
  "url",
 ]

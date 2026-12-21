@@ -20,7 +20,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -426,17 +426,35 @@ impl PluginManager {
 
 /// Where a bundled plugin might be, in order.
 ///
-/// The implementation also searched a developer's hard-coded home directory.
-/// That is gone.
+/// Every root is absolute and anchored to the running executable. Nothing
+/// here depends on the current working directory: the old `plugins` and
+/// `../plugins` entries meant that starting the application from someone
+/// else's folder let Install pick up that folder's plugin. Extra roots come
+/// only from the explicit `DBHIVE_PLUGIN_SOURCES` variable, which the shell
+/// reads.
 pub fn default_bundled_roots() -> Vec<PathBuf> {
-    let mut roots = vec![PathBuf::from("plugins"), PathBuf::from("../plugins")];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            roots.push(dir.join("plugins"));
-            // macOS bundle: Contents/MacOS/<exe> -> Contents/Resources/plugins
-            roots.push(dir.join("../Resources/plugins"));
+    bundled_roots_for(std::env::current_exe().ok().as_deref())
+}
+
+fn bundled_roots_for(exe: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(dir) = exe.and_then(Path::parent).filter(|d| d.is_absolute()) {
+        roots.push(dir.join("plugins"));
+        // macOS bundle: Contents/MacOS/<exe> -> Contents/Resources/plugins
+        if let Some(contents) = dir.parent() {
+            roots.push(contents.join("Resources").join("plugins"));
         }
     }
+    // Development builds (`cargo run`, `cargo test`) run from the target
+    // directory, which has no plugins beside it. They use the repository's
+    // own folder, located at compile time. Release builds carry no such path.
+    #[cfg(debug_assertions)]
+    roots.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("plugins"),
+    );
     roots
 }
 
@@ -486,6 +504,63 @@ mod tests {
 
         assert!(verify_artifact_hash(data, "abc123def456").is_err());
         assert!(verify_artifact_hash(b"tampered", &good).is_err());
+    }
+
+    #[test]
+    fn bundled_roots_never_depend_on_the_working_directory() {
+        let exe = if cfg!(windows) {
+            PathBuf::from(r"C:\Apps\DB Hive\dbhive.exe")
+        } else {
+            PathBuf::from("/Applications/DB Hive.app/Contents/MacOS/dbhive")
+        };
+        let roots = bundled_roots_for(Some(&exe));
+        let dir = exe.parent().unwrap();
+        assert_eq!(roots[0], dir.join("plugins"));
+        assert_eq!(
+            roots[1],
+            dir.parent().unwrap().join("Resources").join("plugins")
+        );
+        for root in roots
+            .iter()
+            .chain(default_bundled_roots().iter())
+            .chain(bundled_roots_for(None).iter())
+        {
+            assert!(root.is_absolute(), "{} is relative", root.display());
+        }
+        // A relative executable path would make the roots relative again.
+        assert!(bundled_roots_for(Some(Path::new("dbhive")))
+            .iter()
+            .all(|r| r.is_absolute()));
+    }
+
+    #[test]
+    fn a_plugin_in_the_working_directory_is_not_a_bundled_source() {
+        // The folder the process happens to be started from is not searched,
+        // by either of the names the old lookup used.
+        let cwd = std::env::current_dir().unwrap();
+        let hostile = [cwd.join("plugins"), cwd.join("..").join("plugins")];
+        let exe = PathBuf::from(if cfg!(windows) {
+            r"C:\Apps\dbhive.exe"
+        } else {
+            "/opt/dbhive/bin/dbhive"
+        });
+        for root in bundled_roots_for(Some(&exe)) {
+            assert!(!hostile.contains(&root), "{} is searched", root.display());
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn development_builds_find_the_repository_plugins() {
+        let m = PluginManager::new(
+            PluginStore::new(PathBuf::from("/nonexistent"), PathBuf::from("/nonexistent")),
+            "0.21.0",
+        );
+        let found = m
+            .find_bundled("com.dbhive.csv-exporter")
+            .expect("the repository's plugins folder is a development root");
+        assert!(found.is_absolute());
+        assert!(found.join("manifest.json").is_file());
     }
 
     #[test]

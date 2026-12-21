@@ -106,12 +106,8 @@ fn today() -> String {
 /// The rows an export would write for a tab, as the grid shows them: a query
 /// tab's rows after the grid filter and sort, a table tab's stored page.
 struct Snapshot {
-    scope: ExportScope,
     columns: Vec<String>,
     rows: Vec<Vec<Value>>,
-    /// Rows in the result before any grid filter.
-    held: usize,
-    pending_edits: usize,
 }
 
 fn snapshot(tab: &Tab) -> Option<Snapshot> {
@@ -119,23 +115,39 @@ fn snapshot(tab: &Tab) -> Option<Snapshot> {
     if result.columns.is_empty() {
         return None;
     }
-    let (scope, rows) = match tab.kind {
+    let rows = match tab.kind {
         TabKind::Query => {
             let order = visible_rows(result, &tab.grid);
-            (
-                ExportScope::Query,
-                order.iter().map(|&i| result.rows[i].clone()).collect(),
-            )
+            order.iter().map(|&i| result.rows[i].clone()).collect()
         }
-        TabKind::Table(_) => (ExportScope::TablePage, result.rows.clone()),
+        TabKind::Table(_) => result.rows.clone(),
     };
     Some(Snapshot {
-        scope,
         columns: result.columns.clone(),
         rows,
-        held: result.rows.len(),
-        pending_edits: tab.inspector.as_ref().map_or(0, |v| v.edit.pending_count()),
     })
+}
+
+/// What [`snapshot`] would hold, counted instead of copied: scope, rows that
+/// would be written, rows held, columns, pending edits. The export dialog
+/// shows these on every refresh, and cloning up to 50,000 rows each time to
+/// read their length stalled the UI thread.
+fn snapshot_counts(tab: &Tab) -> Option<(ExportScope, usize, usize, usize, usize)> {
+    let result: &QueryResult = tab.result.as_ref()?;
+    if result.columns.is_empty() {
+        return None;
+    }
+    let (scope, rows) = match tab.kind {
+        TabKind::Query => (ExportScope::Query, visible_rows(result, &tab.grid).len()),
+        TabKind::Table(_) => (ExportScope::TablePage, result.rows.len()),
+    };
+    Some((
+        scope,
+        rows,
+        result.rows.len(),
+        result.columns.len(),
+        tab.inspector.as_ref().map_or(0, |v| v.edit.pending_count()),
+    ))
 }
 
 /// A file name stem for the tab: the table's name, or "query_results".
@@ -366,11 +378,11 @@ impl Ctx {
         g.set_export_hint(rx::format_hint(d.format).into());
         g.set_export_path_error(d.error.as_str().into());
         g.set_export_running(d.running);
-        let snap = s.workspace.tabs.get(d.tab).and_then(snapshot);
-        let note = match &snap {
-            Some(sn) => {
-                let mut note = scope_note(sn.scope, sn.rows.len(), sn.held, sn.columns.len());
-                if sn.pending_edits > 0 {
+        let counts = s.workspace.tabs.get(d.tab).and_then(snapshot_counts);
+        let note = match counts {
+            Some((scope, rows, held, columns, pending_edits)) => {
+                let mut note = scope_note(scope, rows, held, columns);
+                if pending_edits > 0 {
                     note.push_str(" Pending row edits are not included.");
                 }
                 note
@@ -630,7 +642,7 @@ impl Ctx {
             let Some(tab) = s.workspace.tabs.active() else {
                 return;
             };
-            if tab.running || snapshot(tab).is_none() {
+            if tab.running || snapshot_counts(tab).is_none() {
                 return;
             }
             let (id, stem) = (tab.id, stem_for(tab));

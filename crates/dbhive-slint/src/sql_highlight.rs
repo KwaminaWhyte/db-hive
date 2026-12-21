@@ -377,6 +377,236 @@ pub fn to_model_wrapped(
     ModelRc::new(VecModel::from(rows))
 }
 
+/// One drawn row as plain data: its line number and its coloured pieces.
+type RowSig = (usize, Vec<(String, usize, Kind)>);
+
+fn row_sigs(sql: &str, wrap: usize) -> Vec<RowSig> {
+    let lines: Vec<Vec<(String, Kind)>> = highlight(sql)
+        .into_iter()
+        .map(|runs| runs.into_iter().map(|r| (r.text, r.kind)).collect())
+        .collect();
+    dbhive_ui_model::editor_prefs::wrap_lines(&lines, wrap)
+        .into_iter()
+        .map(|row| {
+            let pieces = row
+                .pieces
+                .into_iter()
+                .filter(|(_, _, kind)| *kind != Kind::Whitespace)
+                .collect();
+            (row.number, pieces)
+        })
+        .collect()
+}
+
+fn line_for(sig: &RowSig, dark: bool) -> crate::HighlightLine {
+    use slint::{ModelRc, VecModel};
+    let items: Vec<crate::HighlightRun> = sig
+        .1
+        .iter()
+        .map(|(text, col, kind)| crate::HighlightRun {
+            col: *col as i32,
+            color: colour_for(*kind, dark),
+            text: text.as_str().into(),
+        })
+        .collect();
+    crate::HighlightLine {
+        runs: ModelRc::new(VecModel::from(items)),
+        number: sig.0 as i32,
+    }
+}
+
+/// The editor's colour layer kept between keystrokes.
+///
+/// The editor draws every row three times (gutter, colour layer, minimap).
+/// Handing it a new model on each key made it destroy and recreate all of
+/// them; this keeps one model and touches only the rows a change affects:
+/// the rows before and after an edit are left alone (a row after it only
+/// has its line number corrected when lines were added or removed).
+pub struct LineCache {
+    model: std::rc::Rc<slint::VecModel<crate::HighlightLine>>,
+    rows: Vec<RowSig>,
+    built: Option<(String, bool, usize)>,
+}
+
+impl Default for LineCache {
+    fn default() -> Self {
+        Self {
+            model: std::rc::Rc::new(slint::VecModel::default()),
+            rows: Vec::new(),
+            built: None,
+        }
+    }
+}
+
+impl LineCache {
+    /// The model to bind the editor to. Always the same one.
+    pub fn model(&self) -> slint::ModelRc<crate::HighlightLine> {
+        self.model.clone().into()
+    }
+
+    /// Bring the model in line with `sql`. Returns how many rows it touched.
+    pub fn update(&mut self, sql: &str, dark: bool, wrap: usize) -> usize {
+        use slint::Model;
+
+        if self
+            .built
+            .as_ref()
+            .is_some_and(|(s, d, w)| s == sql && *d == dark && *w == wrap)
+        {
+            return 0;
+        }
+        let new = row_sigs(sql, wrap);
+        let theme_changed = self.built.as_ref().is_some_and(|b| b.1 != dark);
+        self.built = Some((sql.to_string(), dark, wrap));
+        if theme_changed {
+            // Every colour is different: rebuild in place.
+            let lines: Vec<crate::HighlightLine> =
+                new.iter().map(|sig| line_for(sig, dark)).collect();
+            let touched = lines.len();
+            self.model.set_vec(lines);
+            self.rows = new;
+            return touched;
+        }
+
+        let old = std::mem::take(&mut self.rows);
+        // Rows that are the same at the start, number included.
+        let prefix = old
+            .iter()
+            .zip(new.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        // Rows that are the same at the end. Their numbers may have shifted,
+        // so compare the pieces, and whether each starts a line.
+        let same_tail = |a: &RowSig, b: &RowSig| a.1 == b.1 && (a.0 == 0) == (b.0 == 0);
+        let max_suffix = old.len().min(new.len()) - prefix;
+        let suffix = old
+            .iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take(max_suffix)
+            .take_while(|(a, b)| same_tail(a, b))
+            .count();
+
+        let mut touched = 0;
+        let old_mid = old.len() - prefix - suffix;
+        let new_mid = new.len() - prefix - suffix;
+        // Replace the middle: rewrite what overlaps, then add or remove.
+        let overlap = old_mid.min(new_mid);
+        for i in 0..overlap {
+            self.model
+                .set_row_data(prefix + i, line_for(&new[prefix + i], dark));
+            touched += 1;
+        }
+        for i in overlap..new_mid {
+            self.model
+                .insert(prefix + i, line_for(&new[prefix + i], dark));
+            touched += 1;
+        }
+        for _ in overlap..old_mid {
+            self.model.remove(prefix + overlap);
+            touched += 1;
+        }
+        // The tail kept its pieces; correct a line number that moved, reusing
+        // the row's runs so its text is not rebuilt.
+        let tail_start_new = new.len() - suffix;
+        let tail_start_old = old.len() - suffix;
+        for i in 0..suffix {
+            let number = new[tail_start_new + i].0;
+            if old[tail_start_old + i].0 != number {
+                if let Some(mut line) = self.model.row_data(tail_start_new + i) {
+                    line.number = number as i32;
+                    self.model.set_row_data(tail_start_new + i, line);
+                    touched += 1;
+                }
+            }
+        }
+        self.rows = new;
+        touched
+    }
+}
+
+#[cfg(test)]
+mod line_cache_tests {
+    use super::*;
+    use slint::Model;
+
+    fn texts(c: &LineCache) -> Vec<(i32, String)> {
+        c.model()
+            .iter()
+            .map(|l| {
+                let t: Vec<String> = l.runs.iter().map(|r| r.text.to_string()).collect();
+                (l.number, t.join(" "))
+            })
+            .collect()
+    }
+
+    /// Whatever the edit, the kept model must equal a model built from
+    /// scratch.
+    fn assert_matches_fresh(c: &LineCache, sql: &str, wrap: usize) {
+        let fresh: Vec<(i32, String)> = to_model_wrapped(sql, true, wrap)
+            .iter()
+            .map(|l| {
+                let t: Vec<String> = l.runs.iter().map(|r| r.text.to_string()).collect();
+                (l.number, t.join(" "))
+            })
+            .collect();
+        assert_eq!(texts(c), fresh, "for {sql:?}");
+    }
+
+    #[test]
+    fn an_edit_touches_only_the_rows_it_changes() {
+        let mut c = LineCache::default();
+        let sql = "SELECT 1\nFROM a\nWHERE x = 1\nORDER BY 1";
+        assert_eq!(c.update(sql, true, 0), 4);
+        // The same text again is free.
+        assert_eq!(c.update(sql, true, 0), 0);
+        // One character on the second line: one row.
+        let edited = "SELECT 1\nFROM ab\nWHERE x = 1\nORDER BY 1";
+        assert_eq!(c.update(edited, true, 0), 1);
+        assert_matches_fresh(&c, edited, 0);
+    }
+
+    #[test]
+    fn adding_and_removing_lines_keeps_the_model_right() {
+        let mut c = LineCache::default();
+        let steps = [
+            "SELECT 1\nFROM a\nWHERE x = 1",
+            "SELECT 1\n\nFROM a\nWHERE x = 1",
+            "SELECT 1\n-- note\n-- more\nFROM a\nWHERE x = 1",
+            "FROM a\nWHERE x = 1",
+            "",
+            "SELECT 'a\nb'\nFROM t",
+            "SELECT 'a\nb'\nFROM t\n",
+        ];
+        for sql in steps {
+            c.update(sql, true, 0);
+            assert_matches_fresh(&c, sql, 0);
+        }
+        // A new line in the middle: the inserted row, plus a number
+        // correction for each row after it, and nothing before it.
+        let mut c = LineCache::default();
+        c.update("a\nb\nc\nd", true, 0);
+        assert_eq!(c.update("a\nx\nb\nc\nd", true, 0), 4);
+    }
+
+    #[test]
+    fn wrapping_and_theme_changes_rebuild_correctly() {
+        let mut c = LineCache::default();
+        let sql =
+            "SELECT a_long_column_name, another_long_column_name FROM some_table\nWHERE x = 1";
+        c.update(sql, true, 0);
+        c.update(sql, true, 20);
+        assert_matches_fresh(&c, sql, 20);
+        c.update(sql, false, 20);
+        assert_eq!(
+            texts(&c).len(),
+            to_model_wrapped(sql, false, 20).row_count()
+        );
+        c.update(sql, false, 0);
+        assert_matches_fresh(&c, sql, 0);
+    }
+}
+
 #[cfg(test)]
 mod contrast_tests {
     use super::*;

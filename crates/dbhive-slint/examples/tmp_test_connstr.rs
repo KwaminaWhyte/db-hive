@@ -33,6 +33,8 @@ async fn main() {
         },
         timeout: None,
         require_tls: false,
+        ssl_mode: dbhive_core::models::SslMode::Disable,
+        tls_server_name: None,
     };
     match dbhive_ui_model::connection_editor::dial(&DbDriver::Postgres, opts).await {
         Ok(()) => println!("dial: OK, connection succeeded"),

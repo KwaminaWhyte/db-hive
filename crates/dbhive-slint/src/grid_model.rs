@@ -7,7 +7,10 @@
 //! ListView asks for it, which it does only for rows on screen.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
+use dbhive_core::drivers::QueryResult;
+use dbhive_ui_model::results_grid::cell_text;
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, VecModel};
 
 use crate::{GridCell, GridColumn, GridRow};
@@ -29,8 +32,22 @@ pub struct RowMark {
     pub placeholder: Vec<bool>,
 }
 
+/// Where the grid's text comes from.
+enum Source {
+    /// Text built ahead: a table page with pending edits applied, or rows a
+    /// caller assembled itself.
+    Text(Rc<Vec<Vec<Cell>>>),
+    /// A query result as the driver returned it, shown in `order` (the rows
+    /// that pass the filter, sorted). A cell is formatted only when its row
+    /// is asked for, so a 50,000 row result is never copied into strings.
+    Result {
+        result: Arc<QueryResult>,
+        order: Rc<Vec<usize>>,
+    },
+}
+
 pub struct LazyRows {
-    rows: Rc<Vec<Vec<Cell>>>,
+    source: Source,
     marks: Option<Rc<Vec<RowMark>>>,
     notify: ModelNotify,
 }
@@ -38,7 +55,16 @@ pub struct LazyRows {
 impl LazyRows {
     pub fn new(rows: Rc<Vec<Vec<Cell>>>) -> Self {
         Self {
-            rows,
+            source: Source::Text(rows),
+            marks: None,
+            notify: ModelNotify::default(),
+        }
+    }
+
+    /// The rows of `result` at the indices in `order`, formatted on demand.
+    pub fn from_result(result: Arc<QueryResult>, order: Rc<Vec<usize>>) -> Self {
+        Self {
+            source: Source::Result { result, order },
             marks: None,
             notify: ModelNotify::default(),
         }
@@ -47,7 +73,7 @@ impl LazyRows {
     /// The same rows with their edit marks, one `RowMark` per row.
     pub fn with_marks(rows: Rc<Vec<Vec<Cell>>>, marks: Rc<Vec<RowMark>>) -> Self {
         Self {
-            rows,
+            source: Source::Text(rows),
             marks: Some(marks),
             notify: ModelNotify::default(),
         }
@@ -58,11 +84,37 @@ impl Model for LazyRows {
     type Data = GridRow;
 
     fn row_count(&self) -> usize {
-        self.rows.len()
+        match &self.source {
+            Source::Text(rows) => rows.len(),
+            Source::Result { order, .. } => order.len(),
+        }
     }
 
     fn row_data(&self, row: usize) -> Option<GridRow> {
-        let src = self.rows.get(row)?;
+        let src = match &self.source {
+            Source::Text(rows) => rows.get(row)?,
+            Source::Result { result, order } => {
+                let values = result.rows.get(*order.get(row)?)?;
+                let cells: Vec<GridCell> = values
+                    .iter()
+                    .map(|v| {
+                        let (text, is_null) = cell_text(v);
+                        GridCell {
+                            text: if is_null { "".into() } else { text.into() },
+                            is_null,
+                            modified: false,
+                            placeholder: false,
+                        }
+                    })
+                    .collect();
+                return Some(GridRow {
+                    cells: ModelRc::new(VecModel::from(cells)),
+                    deleted: false,
+                    added: false,
+                    checked: false,
+                });
+            }
+        };
         let mark = self.marks.as_ref().and_then(|m| m.get(row));
         let flag =
             |v: Option<&Vec<bool>>, i: usize| v.and_then(|v| v.get(i)).copied().unwrap_or(false);

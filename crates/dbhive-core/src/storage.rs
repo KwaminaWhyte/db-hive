@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -27,6 +28,43 @@ pub const APP_IDENTIFIER: &str = "com.kwamina.db-hive";
 /// store, history saves the history store) set it to a temp dir so they never
 /// overwrite the developer's own saved connections.
 pub const DATA_DIR_ENV: &str = "DBHIVE_DATA_DIR";
+
+/// Mode of every store file on Unix: the owner alone. The stores hold host
+/// names, user names, query history and settings; none of it is anyone
+/// else's to read.
+#[cfg(unix)]
+const FILE_MODE: u32 = 0o600;
+/// Mode of a directory this module creates on Unix.
+#[cfg(unix)]
+const DIR_MODE: u32 = 0o700;
+
+/// Create `dir` and any missing parents, private to the owner on Unix.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(DIR_MODE);
+    }
+    builder.create(dir)
+}
+
+/// Best effort: take group and other access away from something that
+/// already exists. A failure (a file owned by someone else, a filesystem
+/// without modes) is not worth refusing to start over.
+#[cfg(unix)]
+fn tighten(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.permissions().mode() & 0o777 != mode {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn tighten(_path: &Path, _mode: u32) {}
 
 /// Whether this process is a cargo test binary. Those live in
 /// `target/<profile>/deps`, unlike the app (`target/<profile>/dbhive*`) and
@@ -45,6 +83,7 @@ fn is_test_binary() -> bool {
 /// That already happened once (a test replaced `profiles.json`), so the
 /// refusal is an error rather than a convention.
 pub fn app_data_dir() -> Result<PathBuf, DbError> {
+    let mut default_location = false;
     let dir = match std::env::var_os(DATA_DIR_ENV) {
         Some(over) if !over.is_empty() => PathBuf::from(over),
         _ if is_test_binary() => {
@@ -56,13 +95,20 @@ pub fn app_data_dir() -> Result<PathBuf, DbError> {
             let base = dirs::data_dir().ok_or_else(|| {
                 DbError::InternalError("Could not resolve the platform data directory".into())
             })?;
+            default_location = true;
             base.join(APP_IDENTIFIER)
         }
     };
     if !dir.exists() {
-        fs::create_dir_all(&dir).map_err(|e| {
+        create_private_dir(&dir).map_err(|e| {
             DbError::InternalError(format!("Failed to create {}: {}", dir.display(), e))
         })?;
+    } else if default_location {
+        // An installation from before the directory was created private.
+        // Only the application's own folder: a directory named through the
+        // override belongs to whoever named it.
+        #[cfg(unix)]
+        tighten(&dir, DIR_MODE);
     }
     Ok(dir)
 }
@@ -92,6 +138,10 @@ impl JsonStore {
 
     pub fn open_at(path: PathBuf) -> Result<Self, DbError> {
         let data = if path.exists() {
+            // A store written by an earlier release is world-readable until
+            // its next save; close that now.
+            #[cfg(unix)]
+            tighten(&path, FILE_MODE);
             let raw = fs::read_to_string(&path).map_err(|e| {
                 DbError::InternalError(format!("Failed to read {}: {}", path.display(), e))
             })?;
@@ -132,25 +182,64 @@ impl JsonStore {
     ///
     /// Writes to a sibling temp file and renames over the target, so an
     /// interrupted write cannot leave a user with a truncated profiles.json.
+    /// On Unix the temp file is created with mode 0600, so the store is
+    /// never readable by another user, not even while it is being written,
+    /// and replacing the target also replaces whatever looser mode an older
+    /// file had.
     pub fn save(&self) -> Result<(), DbError> {
         let serialized = serde_json::to_string_pretty(&self.data)
             .map_err(|e| DbError::InternalError(format!("Failed to serialize store: {}", e)))?;
 
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                DbError::InternalError(format!("Failed to create {}: {}", parent.display(), e))
-            })?;
+            if !parent.as_os_str().is_empty() && !parent.exists() {
+                create_private_dir(parent).map_err(|e| {
+                    DbError::InternalError(format!("Failed to create {}: {}", parent.display(), e))
+                })?;
+            }
         }
 
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, serialized).map_err(|e| {
+        // A name of its own for every write: two saves of the same store
+        // cannot share a temp file, and `create_new` refuses anything that
+        // is already there, a planted symlink included.
+        let tmp = self
+            .path
+            .with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
+        let written = write_private(&tmp, serialized.as_bytes()).map_err(|e| {
             DbError::InternalError(format!("Failed to write {}: {}", tmp.display(), e))
-        })?;
-        fs::rename(&tmp, &self.path).map_err(|e| {
-            DbError::InternalError(format!("Failed to replace {}: {}", self.path.display(), e))
-        })?;
-        Ok(())
+        });
+        let replaced = written.and_then(|()| {
+            fs::rename(&tmp, &self.path).map_err(|e| {
+                DbError::InternalError(format!("Failed to replace {}: {}", self.path.display(), e))
+            })
+        });
+        if replaced.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        replaced
     }
+}
+
+/// Create `path` exclusively, owner-only on Unix, and write `bytes` to it,
+/// flushed to the device so the rename that follows never publishes a file
+/// whose contents are still in a cache.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(FILE_MODE);
+    }
+    let mut file = options.open(path)?;
+    // The mode given to `open` is still filtered by the umask, which can
+    // only take bits away. Set it exactly.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(FILE_MODE))?;
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -210,5 +299,90 @@ mod tests {
         fs::write(&p, "").unwrap();
         assert!(JsonStore::open_at(p.clone()).unwrap().get("x").is_none());
         let _ = fs::remove_file(&p);
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_saved_store_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_path("modes");
+        let _ = fs::remove_dir_all(&dir);
+        // The parent does not exist: save creates it, private.
+        let p = dir.join("nested").join("profiles.json");
+
+        let mut store = JsonStore::open_at(p.clone()).unwrap();
+        store.set("profiles", serde_json::json!([{"id": "a"}]));
+        store.save().unwrap();
+        assert_eq!(mode_of(&p), 0o600);
+        assert_eq!(mode_of(p.parent().unwrap()), 0o700);
+
+        // A file from an earlier release, world-readable: opening it closes
+        // it, and so does the next save.
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        let mut store = JsonStore::open_at(p.clone()).unwrap();
+        assert_eq!(mode_of(&p), 0o600, "tightened on open");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        store.set("profiles", serde_json::json!([{"id": "b"}]));
+        store.save().unwrap();
+        assert_eq!(mode_of(&p), 0o600, "tightened on save");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_leaves_only_the_store_and_keeps_its_format() {
+        let dir = temp_path("atomic");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("history.json");
+
+        let mut store = JsonStore::open_at(p.clone()).unwrap();
+        store.set("history", serde_json::json!([1, 2]));
+        store.save().unwrap();
+        store.save().unwrap();
+
+        // No temp file is left behind, and the name is unchanged.
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["history.json"]);
+        // The exact bytes earlier releases wrote: pretty JSON, flat object.
+        assert_eq!(
+            fs::read_to_string(&p).unwrap(),
+            "{\n  \"history\": [\n    1,\n    2\n  ]\n}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_old_file_and_removes_its_temp_file() {
+        let dir = temp_path("failed");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // The target is a directory, so the rename over it must fail.
+        let p = dir.join("store.json");
+        fs::create_dir_all(p.join("occupied")).unwrap();
+
+        let store = JsonStore {
+            path: p.clone(),
+            data: HashMap::new(),
+        };
+        assert!(store.save().is_err());
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["store.json"], "the temp file was cleaned up");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

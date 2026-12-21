@@ -454,6 +454,8 @@ mod tests {
             database: Some(path.to_string_lossy().to_string()),
             timeout: Some(5),
             require_tls: false,
+            ssl_mode: crate::models::SslMode::Disable,
+            tls_server_name: None,
         })
         .await
         .unwrap()

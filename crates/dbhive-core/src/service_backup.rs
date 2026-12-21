@@ -584,15 +584,7 @@ pub async fn create_backup(
         let out_dir = out_dir.clone();
         let output_path = output_path.clone();
         move || {
-            let result = run_dump(
-                &profile,
-                &password,
-                &options,
-                &out_dir,
-                &output_path,
-                ts,
-                &sink,
-            );
+            let result = run_dump(&profile, &password, &options, &out_dir, &output_path, &sink);
             (profile, options, result)
         }
     })
@@ -631,15 +623,125 @@ pub async fn create_backup(
     })
 }
 
+/// A file holding a secret for a child process.
+///
+/// Created exclusively (`create_new`, so an existing file or a planted
+/// symlink is an error rather than something to write through), under an
+/// unpredictable name, and with mode 0600 from the first instant on Unix:
+/// there is no window in which another local user can open it. Removed when
+/// the value is dropped, which covers every early return and a panic.
+struct SecretFile {
+    path: PathBuf,
+}
+
+impl SecretFile {
+    fn create(dir: &Path, prefix: &str, extension: &str, contents: &str) -> std::io::Result<Self> {
+        let path = dir.join(format!(
+            "{}-{}.{}",
+            prefix,
+            Uuid::new_v4().simple(),
+            extension
+        ));
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        let mut file = open.open(&path)?;
+        // From here on the guard owns the file, so a failed write removes it.
+        let guard = SecretFile { path };
+        file.write_all(contents.as_bytes())?;
+        file.flush()?;
+        Ok(guard)
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for SecretFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// The mongodump config file body carrying the password.
+fn mongodump_config(password: &str) -> String {
+    format!(
+        "password: \"{}\"\n",
+        password.replace('\\', "\\\\").replace('"', "\\\"")
+    )
+}
+
+/// Arguments of one mysqldump run.
+///
+/// Every option comes first and `--` ends them, so a database or table whose
+/// name starts with `-` is read as a name and never as an option.
+fn mysqldump_args(
+    profile: &ConnectionProfile,
+    database: &str,
+    options: &BackupOptions,
+    gtid_purged_off: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "-h".to_string(),
+        profile.host.clone(),
+        "-P".to_string(),
+        profile.port.to_string(),
+        "-u".to_string(),
+        profile.username.clone(),
+    ];
+    // On a server with GTIDs the default dump carries a
+    // `SET @@GLOBAL.GTID_PURGED`, which the same server refuses
+    // when the dump is replayed ("added gtid set must not overlap
+    // with @@GLOBAL.GTID_EXECUTED"): a backup that cannot be
+    // restored where it came from.
+    if gtid_purged_off {
+        args.push("--set-gtid-purged=OFF".to_string());
+    }
+    if !options.include_data {
+        args.push("--no-data".to_string());
+    }
+    if !options.include_schema {
+        args.push("--no-create-info".to_string());
+    }
+    args.push("--".to_string());
+    args.push(database.to_string());
+    args.extend(options.tables.iter().cloned());
+    args
+}
+
+/// Arguments of the `mysql` run that replays a dump into `database`.
+///
+/// The database goes in as `--database=NAME`, one argument, instead of a
+/// positional one. The `mysql` client, unlike `mysqldump`, still parses a
+/// positional argument starting with `-` as an option even after `--`
+/// (checked against the 9.x client), so `--` is no protection here.
+fn mysql_restore_args(profile: &ConnectionProfile, database: &str) -> Vec<String> {
+    let mut args = vec![
+        "-h".to_string(),
+        profile.host.clone(),
+        "-P".to_string(),
+        profile.port.to_string(),
+        "-u".to_string(),
+        profile.username.clone(),
+    ];
+    if !database.is_empty() {
+        args.push(format!("--database={}", database));
+    }
+    args
+}
+
 /// The blocking half of [`create_backup`]: spawn the vendor tool and wait.
-#[allow(clippy::too_many_arguments)]
 fn run_dump(
     profile: &ConnectionProfile,
     password: &str,
     options: &BackupOptions,
     out_dir: &Path,
     output_path: &Path,
-    ts: i64,
     progress: &ProgressSink,
 ) -> Result<(), DbError> {
     match profile.driver {
@@ -684,31 +786,12 @@ fn run_dump(
                 let mut cmd = SysCommand::new("mysqldump");
                 // Password goes through the environment, not argv, where it
                 // would be visible to every local process via `ps`
-                cmd.env("MYSQL_PWD", password)
-                    .arg("-h")
-                    .arg(&profile.host)
-                    .arg("-P")
-                    .arg(profile.port.to_string())
-                    .arg("-u")
-                    .arg(&profile.username);
-                // On a server with GTIDs the default dump carries a
-                // `SET @@GLOBAL.GTID_PURGED`, which the same server refuses
-                // when the dump is replayed ("added gtid set must not overlap
-                // with @@GLOBAL.GTID_EXECUTED"): a backup that cannot be
-                // restored where it came from.
-                if gtid_purged_off {
-                    cmd.arg("--set-gtid-purged=OFF");
-                }
-                cmd.arg(&database);
-                if !options.include_data {
-                    cmd.arg("--no-data");
-                }
-                if !options.include_schema {
-                    cmd.arg("--no-create-info");
-                }
-                for table in &options.tables {
-                    cmd.arg(table);
-                }
+                cmd.env("MYSQL_PWD", password).args(mysqldump_args(
+                    profile,
+                    &database,
+                    options,
+                    gtid_purged_off,
+                ));
                 cmd
             };
 
@@ -760,36 +843,28 @@ fn run_dump(
             }
 
             // Pass the password via a 0600 temp config file rather than
-            // argv, where it would be visible to every local process
-            let config_path = if password.is_empty() {
+            // argv, where it would be visible to every local process. The
+            // guard removes the file when it goes out of scope, on success
+            // and on every error path alike.
+            let config = if password.is_empty() {
                 None
             } else {
-                let path = std::env::temp_dir().join(format!("db-hive-mongodump-{}.yaml", ts));
-                let yaml = format!(
-                    "password: \"{}\"\n",
-                    password.replace('\\', "\\\\").replace('"', "\\\"")
-                );
-                std::fs::write(&path, yaml).map_err(|e| {
-                    DbError::InternalError(format!("Temp config write failed: {}", e))
-                })?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                        .map_err(|e| {
-                            DbError::InternalError(format!("Temp config chmod failed: {}", e))
-                        })?;
-                }
-                cmd.arg("--config").arg(&path);
-                Some(path)
+                let file = SecretFile::create(
+                    &std::env::temp_dir(),
+                    "db-hive-mongodump",
+                    "yaml",
+                    &mongodump_config(password),
+                )
+                .map_err(|e| DbError::InternalError(format!("Temp config write failed: {}", e)))?;
+                cmd.arg("--config").arg(file.path());
+                Some(file)
             };
 
             let out = cmd
                 .output()
                 .map_err(|e| DbError::InternalError(format!("mongodump not found: {}", e)));
-            if let Some(path) = config_path {
-                let _ = std::fs::remove_file(path);
-            }
+            // Gone before the result is even looked at.
+            drop(config);
             let out = out?;
             if !out.status.success() {
                 return Err(DbError::QueryError(
@@ -892,6 +967,9 @@ fn run_restore(
                 // dropdb/createdb connect to the maintenance database, so
                 // they can drop the one being restored into.
                 let tool = |name: &str, args: &[&str]| -> Result<std::process::Output, DbError> {
+                    // `args` end with `--` and the database name wherever
+                    // one is positional, so a name starting with `-` is not
+                    // read as an option.
                     let mut cmd = SysCommand::new(name);
                     cmd.env("PGPASSWORD", password)
                         .arg("-h")
@@ -915,7 +993,7 @@ fn run_restore(
                 // Backup screen is used from a connected workspace), so a
                 // plain dropdb stops at "database is being accessed by other
                 // users". `--force` (PostgreSQL 13+) ends those sessions.
-                let mut dropped = tool("dropdb", &["--if-exists", "--force", &database])?;
+                let mut dropped = tool("dropdb", &["--if-exists", "--force", "--", &database])?;
                 if !dropped.status.success() {
                     let err = String::from_utf8_lossy(&dropped.stderr).to_string();
                     if err.contains("--force") || err.contains("unrecognized option") {
@@ -926,13 +1004,13 @@ fn run_restore(
                              WHERE datname = '{literal}' AND pid <> pg_backend_pid()"
                         );
                         let _ = tool("psql", &["-d", "postgres", "-c", &kill])?;
-                        dropped = tool("dropdb", &["--if-exists", &database])?;
+                        dropped = tool("dropdb", &["--if-exists", "--", &database])?;
                     }
                 }
                 if !dropped.status.success() {
                     return Err(failed(&dropped));
                 }
-                let created = tool("createdb", &[&database])?;
+                let created = tool("createdb", &["--", &database])?;
                 if !created.status.success() {
                     return Err(failed(&created));
                 }
@@ -996,13 +1074,7 @@ fn run_restore(
             let mut child = SysCommand::new("mysql")
                 // Password via env, not argv (argv is world-readable)
                 .env("MYSQL_PWD", password)
-                .arg("-h")
-                .arg(&profile.host)
-                .arg("-P")
-                .arg(profile.port.to_string())
-                .arg("-u")
-                .arg(&profile.username)
-                .arg(&database)
+                .args(mysql_restore_args(profile, &database))
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
@@ -1245,6 +1317,102 @@ mod tests {
         };
         assert!(validate_restore_options(&DbDriver::Sqlite, &o).is_err());
         let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn mysqldump_names_come_after_the_end_of_options() {
+        let mut p = profile(DbDriver::MySql);
+        p.host = "db.example".into();
+        p.username = "root".into();
+        let mut o = opts();
+        o.include_data = false;
+        o.tables = vec!["users".into(), "--result-file=/tmp/x".into()];
+
+        for gtid in [true, false] {
+            let args = mysqldump_args(&p, "-shop", &o, gtid);
+            let end = args.iter().position(|a| a == "--").expect("a `--`");
+            // Everything after `--` is exactly the database, then the tables.
+            assert_eq!(
+                &args[end + 1..],
+                ["-shop", "users", "--result-file=/tmp/x"],
+                "{args:?}"
+            );
+            // No option follows it, and the ones the dump needs precede it.
+            assert!(args[..end].contains(&"--no-data".to_string()));
+            assert_eq!(
+                args[..end].contains(&"--set-gtid-purged=OFF".to_string()),
+                gtid
+            );
+        }
+    }
+
+    #[test]
+    fn mysql_restore_database_is_never_a_free_standing_argument() {
+        let p = profile(DbDriver::MySql);
+        let args = mysql_restore_args(&p, "--init-command=DROP DATABASE x");
+        assert_eq!(
+            args.last().unwrap(),
+            "--database=--init-command=DROP DATABASE x"
+        );
+        // Without a database there is no argument at all, not an empty one.
+        assert!(!mysql_restore_args(&p, "")
+            .iter()
+            .any(|a| a.starts_with("--database")));
+    }
+
+    #[test]
+    fn the_secret_file_is_private_unpredictable_and_removed() {
+        let dir = std::env::temp_dir().join(format!("dbhive-secret-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let body = mongodump_config(r#"p"a\ss"#);
+        assert_eq!(body, "password: \"p\\\"a\\\\ss\"\n");
+
+        let first = SecretFile::create(&dir, "db-hive-mongodump", "yaml", &body).unwrap();
+        let second = SecretFile::create(&dir, "db-hive-mongodump", "yaml", &body).unwrap();
+        assert_ne!(first.path(), second.path(), "names must not repeat");
+        assert_eq!(std::fs::read_to_string(first.path()).unwrap(), body);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(first.path())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        let (a, b) = (first.path().to_path_buf(), second.path().to_path_buf());
+        drop(first);
+        assert!(!a.exists(), "removed on drop");
+
+        // An error path: the guard is dropped by `?` unwinding the scope.
+        let failing = move || -> Result<(), DbError> {
+            let _held = second;
+            Err(DbError::InternalError("mongodump not found".into()))
+        };
+        assert!(failing().is_err());
+        assert!(!b.exists(), "removed when the caller fails");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_secret_file_refuses_a_name_that_already_exists() {
+        // create_new maps to O_EXCL, which also refuses a planted symlink.
+        let dir = std::env::temp_dir().join(format!("dbhive-excl-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("victim");
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        assert!(open.open(&link).is_err());
+        assert!(!target.exists(), "nothing was written through the link");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

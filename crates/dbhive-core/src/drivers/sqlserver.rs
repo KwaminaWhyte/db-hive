@@ -14,7 +14,7 @@ use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 use super::{ConnectionOptions, DatabaseDriver, QueryResult, MAX_RESULT_ROWS};
 use crate::models::{
-    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, TableInfo,
+    ColumnInfo, DatabaseInfo, DbError, ForeignKeyInfo, IndexInfo, SchemaInfo, SslMode, TableInfo,
     TableSchema,
 };
 
@@ -30,6 +30,13 @@ type SqlServerClient = Client<tokio_util::compat::Compat<TcpStream>>;
 /// blocks 1 of N connections instead of serializing every metadata call and
 /// activity poll behind it.
 const POOL_SIZE: usize = 4;
+
+/// Lists the tables of one schema. The schema name is bound as `@P1`.
+const TABLES_SQL: &str = "SELECT t.name, t.type_desc
+             FROM sys.tables t
+             INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
+             WHERE s.name = @P1
+             ORDER BY t.name";
 
 /// SQL Server database driver
 ///
@@ -53,32 +60,116 @@ impl SqlServerDriver {
         Arc::clone(&self.clients[idx])
     }
 
+    /// The tiberius encryption level for an SSL mode, and whether the server
+    /// certificate is trusted without verification.
+    ///
+    /// - `Disable`: no TLS at all (`NotSupported`).
+    /// - `Prefer`: `Required` without certificate verification, and `connect`
+    ///   retries in plaintext when the TLS handshake cannot be completed. A
+    ///   mode that accepts plaintext gains nothing from verification, and SQL
+    ///   Server ships with a self-signed certificate.
+    /// - `Require`: `Required`, with the certificate verified against the
+    ///   system trust store. There is no plaintext fallback.
+    ///
+    /// `EncryptionLevel::On` is never used: tiberius panics on it ("Server
+    /// does not allow the requested encryption level") when the server
+    /// answers the prelogin without TLS support. `Required` takes the same
+    /// encrypted path against a server that has TLS and fails with an
+    /// ordinary error against one that does not.
+    fn encryption_for(mode: &SslMode) -> (EncryptionLevel, bool) {
+        match mode {
+            SslMode::Disable => (EncryptionLevel::NotSupported, false),
+            SslMode::Prefer => (EncryptionLevel::Required, true),
+            SslMode::Require => (EncryptionLevel::Required, false),
+        }
+    }
+
+    /// The address the TCP connection goes to.
+    ///
+    /// Normally the configured host. Through an SSH tunnel it is the tunnel's
+    /// local address (`opts.host`), while the config keeps the server's real
+    /// name for the TLS handshake (see `build_config`).
+    fn tcp_addr(opts: &ConnectionOptions, config: &Config) -> String {
+        if opts.tls_server_name.is_some() {
+            format!("{}:{}", opts.host, opts.port)
+        } else {
+            config.get_addr()
+        }
+    }
+
     /// Establish a single client connection from connection options.
-    async fn connect_client(opts: &ConnectionOptions) -> Result<SqlServerClient, DbError> {
-        let config = Self::build_config(opts)?;
+    ///
+    /// On failure the flag says whether the TLS handshake itself failed (as
+    /// opposed to the TCP connection, the login or anything after it), which
+    /// is the only failure `Prefer` answers by retrying in plaintext.
+    async fn connect_client(
+        opts: &ConnectionOptions,
+        encryption: EncryptionLevel,
+        trust_cert: bool,
+    ) -> Result<SqlServerClient, (DbError, bool)> {
+        let config = Self::build_config(opts, encryption, trust_cert).map_err(|e| (e, false))?;
 
         // Create TCP connection
-        let tcp = TcpStream::connect(config.get_addr()).await.map_err(|e| {
-            DbError::ConnectionError(format!("Failed to connect to SQL Server: {}", e))
-        })?;
+        let tcp = TcpStream::connect(Self::tcp_addr(opts, &config))
+            .await
+            .map_err(|e| {
+                (
+                    DbError::ConnectionError(format!("Failed to connect to SQL Server: {}", e)),
+                    false,
+                )
+            })?;
 
         // Wrap in compat for tiberius
-        tcp.set_nodelay(true)
-            .map_err(|e| DbError::ConnectionError(format!("Failed to set TCP nodelay: {}", e)))?;
+        tcp.set_nodelay(true).map_err(|e| {
+            (
+                DbError::ConnectionError(format!("Failed to set TCP nodelay: {}", e)),
+                false,
+            )
+        })?;
 
         let tcp_compat = tcp.compat_write();
 
         // Connect to SQL Server
-        Client::connect(config, tcp_compat)
-            .await
-            .map_err(|e| DbError::ConnectionError(format!("SQL Server connection failed: {}", e)))
+        Client::connect(config, tcp_compat).await.map_err(|e| {
+            let tls_failed = Self::is_tls_failure(&e);
+            // A certificate the system does not trust is the usual reason a
+            // Require connection fails, so say what would fix it.
+            let hint = if matches!(e, tiberius::error::Error::Tls(_)) && !trust_cert {
+                ". SSL mode Require verifies the server certificate; install the server's \
+                 certificate authority in the system trust store, or use SSL mode Prefer to \
+                 encrypt without verification."
+            } else {
+                ""
+            };
+            (
+                DbError::ConnectionError(format!("SQL Server connection failed: {}{}", e, hint)),
+                tls_failed,
+            )
+        })
+    }
+
+    /// Whether a connect error means the TLS handshake could not be
+    /// completed: tiberius reports a handshake failure as `Tls`, and a server
+    /// that drops the connection when handed a TLS hello as `Io`. A refused
+    /// login or any other server reply is not one.
+    fn is_tls_failure(error: &tiberius::error::Error) -> bool {
+        matches!(
+            error,
+            tiberius::error::Error::Tls(_) | tiberius::error::Error::Io { .. }
+        )
     }
 
     /// Build SQL Server config from connection options
-    fn build_config(opts: &ConnectionOptions) -> Result<Config, DbError> {
+    fn build_config(
+        opts: &ConnectionOptions,
+        encryption: EncryptionLevel,
+        trust_cert: bool,
+    ) -> Result<Config, DbError> {
         let mut config = Config::new();
 
-        config.host(&opts.host);
+        // The name the certificate is verified against: the server's real
+        // name even when the socket goes to an SSH tunnel (see `tcp_addr`).
+        config.host(opts.tls_host());
         config.port(opts.port);
 
         // Set authentication (SQL Server authentication only, Windows auth requires integrated-auth-gssapi feature)
@@ -95,11 +186,13 @@ impl SqlServerDriver {
             config.database(database);
         }
 
-        // Set encryption level (not supported to avoid TLS issues)
-        config.encryption(EncryptionLevel::NotSupported);
+        config.encryption(encryption);
 
-        // Set trust server certificate (for self-signed certificates)
-        config.trust_cert();
+        // Skip certificate verification only for the mode documented as not
+        // verifying (see `encryption_for`).
+        if trust_cert {
+            config.trust_cert();
+        }
 
         Ok(config)
     }
@@ -156,9 +249,30 @@ impl DatabaseDriver for SqlServerDriver {
     {
         // Build the round-robin pool (PERF-07). All connections are opened up
         // front so `connect()` still fails fast on bad credentials.
+        let mode = opts.effective_ssl_mode();
+        let (mut encryption, trust_cert) = Self::encryption_for(&mode);
+
+        // Prefer: try encrypted first. If the handshake cannot be completed
+        // (the server has no TLS, or none this client can speak) settle on
+        // plaintext for the whole pool. A refused login or any other error
+        // is returned as it is, and Require never retries.
+        let first = match Self::connect_client(&opts, encryption, trust_cert).await {
+            Ok(client) => client,
+            Err((_, true)) if mode == SslMode::Prefer => {
+                encryption = EncryptionLevel::NotSupported;
+                Self::connect_client(&opts, encryption, trust_cert)
+                    .await
+                    .map_err(|(e, _)| e)?
+            }
+            Err((e, _)) => return Err(e),
+        };
+
         let mut clients = Vec::with_capacity(POOL_SIZE);
-        for _ in 0..POOL_SIZE {
-            let client = Self::connect_client(&opts).await?;
+        clients.push(Arc::new(Mutex::new(first)));
+        for _ in 1..POOL_SIZE {
+            let client = Self::connect_client(&opts, encryption, trust_cert)
+                .await
+                .map_err(|(e, _)| e)?;
             clients.push(Arc::new(Mutex::new(client)));
         }
 
@@ -306,20 +420,13 @@ impl DatabaseDriver for SqlServerDriver {
     }
 
     async fn get_tables(&self, schema: &str) -> Result<Vec<TableInfo>, DbError> {
-        let sql = format!(
-            "SELECT t.name, t.type_desc
-             FROM sys.tables t
-             INNER JOIN sys.schemas s ON t.schema_id = s.schema_id
-             WHERE s.name = '{}'
-             ORDER BY t.name",
-            schema
-        );
+        let sql = TABLES_SQL;
 
         let client = self.client();
         let mut client = client.lock().await;
 
         let stream = client
-            .query(&sql, &[])
+            .query(sql, &[&schema])
             .await
             .map_err(|e| DbError::QueryError(format!("Failed to get tables: {}", e)))?;
 
@@ -353,8 +460,7 @@ impl DatabaseDriver for SqlServerDriver {
 
     async fn get_table_schema(&self, schema: &str, table: &str) -> Result<TableSchema, DbError> {
         // Get columns
-        let columns_sql = format!(
-            "SELECT
+        let columns_sql = "SELECT
                 c.name,
                 t.name AS data_type,
                 c.is_nullable,
@@ -370,16 +476,14 @@ impl DatabaseDriver for SqlServerDriver {
                  INNER JOIN sys.indexes i ON ic.object_id = i.object_id AND ic.index_id = i.index_id
                  WHERE i.is_primary_key = 1
              ) pk ON c.object_id = pk.object_id AND c.column_id = pk.column_id
-             WHERE c.object_id = OBJECT_ID('{}.{}')
-             ORDER BY c.column_id",
-            schema, table
-        );
+             WHERE c.object_id = OBJECT_ID(QUOTENAME(@P1) + N'.' + QUOTENAME(@P2))
+             ORDER BY c.column_id";
 
         let client = self.client();
         let mut client = client.lock().await;
 
         let stream = client
-            .query(&columns_sql, &[])
+            .query(columns_sql, &[&schema, &table])
             .await
             .map_err(|e| DbError::QueryError(format!("Failed to get columns: {}", e)))?;
 
@@ -431,20 +535,17 @@ impl DatabaseDriver for SqlServerDriver {
 
         // Get indexes - Note: STRING_AGG requires SQL Server 2017+
         // For compatibility, we'll use a simpler query
-        let indexes_sql = format!(
-            "SELECT DISTINCT
+        let indexes_sql = "SELECT DISTINCT
                 i.name,
                 i.is_unique,
                 i.is_primary_key
              FROM sys.indexes i
-             WHERE i.object_id = OBJECT_ID('{}.{}')
+             WHERE i.object_id = OBJECT_ID(QUOTENAME(@P1) + N'.' + QUOTENAME(@P2))
              AND i.name IS NOT NULL
-             ORDER BY i.name",
-            schema, table
-        );
+             ORDER BY i.name";
 
         let stream = client
-            .query(&indexes_sql, &[])
+            .query(indexes_sql, &[&schema, &table])
             .await
             .map_err(|e| DbError::QueryError(format!("Failed to get indexes: {}", e)))?;
 
@@ -492,8 +593,7 @@ impl DatabaseDriver for SqlServerDriver {
     }
 
     async fn get_foreign_keys(&self, schema: &str) -> Result<Vec<ForeignKeyInfo>, DbError> {
-        let sql = format!(
-            "SELECT
+        let sql = "SELECT
                 fk.name AS constraint_name,
                 OBJECT_NAME(fk.parent_object_id) AS table_name,
                 s1.name AS schema_name,
@@ -507,16 +607,14 @@ impl DatabaseDriver for SqlServerDriver {
              INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
              INNER JOIN sys.schemas s1 ON fk.schema_id = s1.schema_id
              INNER JOIN sys.schemas s2 ON OBJECT_SCHEMA_NAME(fk.referenced_object_id) = s2.name
-             WHERE s1.name = '{}'
-             ORDER BY fk.name, fkc.constraint_column_id",
-            schema
-        );
+             WHERE s1.name = @P1
+             ORDER BY fk.name, fkc.constraint_column_id";
 
         let client = self.client();
         let mut client = client.lock().await;
 
         let stream = client
-            .query(&sql, &[])
+            .query(sql, &[&schema])
             .await
             .map_err(|e| DbError::QueryError(format!("Failed to get foreign keys: {}", e)))?;
 
@@ -610,5 +708,113 @@ impl DatabaseDriver for SqlServerDriver {
         // Tiberius client doesn't need explicit close
         // Connection will be closed when dropped
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts(ssl_mode: SslMode, require_tls: bool) -> ConnectionOptions {
+        ConnectionOptions {
+            host: "db.example.com".to_string(),
+            port: 1433,
+            username: "sa".to_string(),
+            password: Some("secret".to_string()),
+            database: Some("app".to_string()),
+            timeout: Some(30),
+            require_tls,
+            ssl_mode,
+            tls_server_name: None,
+        }
+    }
+
+    #[test]
+    fn encryption_follows_the_ssl_mode() {
+        assert!(matches!(
+            SqlServerDriver::encryption_for(&SslMode::Disable),
+            (EncryptionLevel::NotSupported, false)
+        ));
+        assert!(matches!(
+            SqlServerDriver::encryption_for(&SslMode::Prefer),
+            (EncryptionLevel::Required, true)
+        ));
+        // Require must never trust an unverified certificate.
+        assert!(matches!(
+            SqlServerDriver::encryption_for(&SslMode::Require),
+            (EncryptionLevel::Required, false)
+        ));
+        // `On` makes tiberius panic against a server without TLS.
+        for mode in [SslMode::Disable, SslMode::Prefer, SslMode::Require] {
+            assert!(!matches!(
+                SqlServerDriver::encryption_for(&mode).0,
+                EncryptionLevel::On
+            ));
+        }
+    }
+
+    #[test]
+    fn only_a_failed_handshake_counts_as_a_tls_failure() {
+        use tiberius::error::Error;
+        assert!(SqlServerDriver::is_tls_failure(&Error::Tls("x".into())));
+        assert!(SqlServerDriver::is_tls_failure(&Error::Io {
+            kind: std::io::ErrorKind::UnexpectedEof,
+            message: "closed".into(),
+        }));
+        assert!(!SqlServerDriver::is_tls_failure(&Error::Protocol(
+            "x".into()
+        )));
+    }
+
+    /// Through a tunnel the socket goes to the tunnel address and the
+    /// certificate is checked against the real server name.
+    #[test]
+    fn a_tunnelled_connection_keeps_the_real_host_name_for_tls() {
+        let mut o = opts(SslMode::Require, false);
+        o.host = "127.0.0.1".to_string();
+        o.port = 50123;
+        o.tls_server_name = Some("db.example.com".to_string());
+        let config = SqlServerDriver::build_config(&o, EncryptionLevel::Required, false).unwrap();
+        assert_eq!(config.get_addr(), "db.example.com:50123");
+        assert_eq!(SqlServerDriver::tcp_addr(&o, &config), "127.0.0.1:50123");
+
+        // Without a tunnel both are the configured host.
+        let o = opts(SslMode::Require, false);
+        let config = SqlServerDriver::build_config(&o, EncryptionLevel::Required, false).unwrap();
+        assert_eq!(config.get_addr(), "db.example.com:1433");
+        assert_eq!(
+            SqlServerDriver::tcp_addr(&o, &config),
+            "db.example.com:1433"
+        );
+    }
+
+    #[test]
+    fn require_tls_overrides_the_profile_mode() {
+        let mode = opts(SslMode::Disable, true).effective_ssl_mode();
+        assert!(matches!(
+            SqlServerDriver::encryption_for(&mode),
+            (EncryptionLevel::Required, false)
+        ));
+    }
+
+    #[test]
+    fn config_needs_a_password() {
+        let mut o = opts(SslMode::Disable, false);
+        o.password = None;
+        assert!(SqlServerDriver::build_config(&o, EncryptionLevel::NotSupported, false).is_err());
+    }
+
+    /// The metadata queries take names as bound parameters; nothing in this
+    /// file may splice a name into a quoted T-SQL literal again.
+    #[test]
+    fn metadata_queries_do_not_interpolate_names() {
+        let source = include_str!("sqlserver.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let needle = ["'", "{}"].concat();
+        assert!(
+            !production.contains(&needle),
+            "a name is interpolated inside a string literal"
+        );
+        assert!(TABLES_SQL.contains("@P1"));
     }
 }

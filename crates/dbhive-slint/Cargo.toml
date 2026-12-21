@@ -1,6 +1,6 @@
 [package]
 name = "dbhive-slint"
-version = "0.22.0"
+version = "0.23.0"
 description = "DB Hive desktop shell (Slint)"
 edition = "2021"
 
@@ -18,10 +18,10 @@ serde_json = "1"
 # Native file and folder pickers (src/file_dialog.rs), async so the UI
 # thread never waits on an open panel.
 rfd = "0.15"
-# Lists installed font families for Settings > Appearance. Slint already
-# builds this crate for its own text layout; this names it, at the same
-# version, so the list comes from the same source the renderer resolves from.
-fontique = "0.11"
+# Lists installed font families for Settings > Appearance, and says which
+# are monospace (the editor's picker offers only those). Already built for
+# Slint's SVG support; this names it at the same version.
+fontdb = "0.24"
 # Pinned exactly: Slint 1.x still moves between minors, and upgrades should be
 # a deliberate commit, not a side effect of `cargo update`.
 # `software-renderer-systemfonts` lets the headless snapshot tool

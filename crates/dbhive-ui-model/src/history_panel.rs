@@ -15,8 +15,8 @@ use dbhive_core::models::{QueryHistory, QuerySnippet};
 
 use crate::history::{
     filter_history, filter_snippets, filter_templates, first_line, format_execution_time,
-    format_relative, format_row_count, parse_tags, preview_sql, render_template, substitute,
-    sync_parameters, validate_parameter_value, validate_template_values, ParamType, QueryTemplate,
+    format_relative, format_row_count, parse_tags, substitute, sync_parameters,
+    validate_parameter_value, validate_template_values, ParamType, QueryTemplate,
     TemplateParameter,
 };
 
@@ -650,6 +650,10 @@ pub struct TemplateRun {
     template: QueryTemplate,
     values: HashMap<String, String>,
     errors: HashMap<String, String>,
+    /// The database the statement will run on: string values are escaped
+    /// the way that dialect reads them (MySQL treats a backslash as an
+    /// escape). `None` uses the escaping that is safe on every dialect.
+    driver: Option<dbhive_core::models::DbDriver>,
 }
 
 impl TemplateRun {
@@ -665,7 +669,14 @@ impl TemplateRun {
             template: template.clone(),
             values,
             errors: HashMap::new(),
+            driver: None,
         }
+    }
+
+    /// Escape values for the database the statement will run on.
+    pub fn for_driver(mut self, driver: Option<dbhive_core::models::DbDriver>) -> Self {
+        self.driver = driver;
+        self
     }
 
     pub fn template(&self) -> &QueryTemplate {
@@ -719,7 +730,7 @@ impl TemplateRun {
     }
 
     pub fn preview(&self) -> String {
-        preview_sql(&self.template, &self.values)
+        crate::history::preview_sql_for(&self.template, &self.values, self.driver.as_ref())
     }
 
     /// The statement to run, or `Err` with the errors now showing.
@@ -727,7 +738,11 @@ impl TemplateRun {
         let errors = validate_template_values(&self.template, &self.values);
         if errors.is_empty() {
             self.errors.clear();
-            Ok(render_template(&self.template, &self.values))
+            Ok(crate::history::render_template_for(
+                &self.template,
+                &self.values,
+                self.driver.as_ref(),
+            ))
         } else {
             self.errors = errors;
             Err(())
