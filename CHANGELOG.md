@@ -13,6 +13,8 @@
   sit beside the tabs.
 - Fixed: on Linux the menu bar could be unreadable when the app's theme
   differed from the system's, and the first Redis value was cut off.
+- Fixed: the window's title bar stayed white in the dark theme when the
+  system was in light mode.
 
 ## 0.23.3
 

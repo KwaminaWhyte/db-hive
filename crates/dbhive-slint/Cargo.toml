@@ -26,7 +26,7 @@ fontdb = "0.24"
 # a deliberate commit, not a side effect of `cargo update`.
 # `software-renderer-systemfonts` lets the headless snapshot tool
 # (examples/snapshot.rs) render real text without a display.
-slint = { version = "=1.19.1", features = ["software-renderer-systemfonts"] }
+slint = { version = "=1.19.1", features = ["software-renderer-systemfonts", "unstable-winit-030"] }
 
 [dev-dependencies]
 # Headless backend for interaction tests: real key events, element lookup,

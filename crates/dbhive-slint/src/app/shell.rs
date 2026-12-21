@@ -67,6 +67,22 @@ impl Ctx {
         let shell = w.global::<ShellState>();
         shell.set_theme_mode(index);
         shell.invoke_use_scheme(index);
+        // The title bar belongs to the OS and would keep the OS's theme. The
+        // OS window is made after the first theme is applied, so wait for it.
+        // Tests have none; then this does nothing.
+        use slint::winit_030::{winit::window::Theme as Bar, WinitWindowAccessor};
+        let weak = self.window.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(w) = weak.upgrade() else { return };
+            let Ok(win) = w.window().winit_window().await else {
+                return;
+            };
+            win.set_theme(match w.global::<ShellState>().get_theme_mode() {
+                0 => Some(Bar::Light),
+                1 => Some(Bar::Dark),
+                _ => None,
+            });
+        });
     }
 
     fn theme_mode_picked(self: &Rc<Self>, index: i32) {
