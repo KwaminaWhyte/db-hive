@@ -3,7 +3,6 @@ import { Theme, Icons, Tone, ButtonVariant, Button, TextField, Divider, ListRow,
 import { ResultsGrid, GridColumn, GridRow } from "../components/results_grid.slint";
 import { SqlEditor, HighlightLine, CompletionItem, EditorPrefs } from "../components/sql_editor.slint";
 import { TableInspectorView } from "table_inspector.slint";
-import { BuilderState } from "query_builder.slint";
 import { TableDialogState } from "table_dialog.slint";
 import { PluginsState, PluginToolbarHost } from "plugins_panel.slint";
 import { AiState, AiDock } from "ai_assistant.slint";
@@ -25,10 +24,6 @@ export component WorkspaceScreen inherits VerticalLayout {
     in property <string> connection-name;
     // e.g. "app · public", blank on a driver with no separate database.
     in property <string> location-label;
-    // True when the open connection is Redis, where the key browser
-    // replaces the idea of tables.
-    in property <bool> redis-enabled;
-    callback open-redis;
 
     // Resizable panes: the schema sidebar's width and the editor's height.
     // Rust clamps the drag and saves both when the pointer is released.
@@ -89,132 +84,8 @@ export component WorkspaceScreen inherits VerticalLayout {
     callback completion-picked(int);
     callback run-query;
     callback retry;
-    callback open-history;
-    callback open-activity;
-    callback open-migrations;
-    callback open-diagram;
 
     spacing: 0;
-
-    // The tools for this connection. Its name and the way back are in the
-    // window's top bar.
-    Rectangle {
-        height: 40px;
-        background: Theme.sidebar;
-        HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 14px;
-            spacing: 10px;
-            Rectangle { horizontal-stretch: 1; }
-            // Toolbar buttons enabled plugins registered, then the manager.
-            PluginToolbarHost { }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    has-icon: true;
-                    icon: Icons.plug;
-                    variant: ButtonVariant.ghost;
-                    accessible-label: "Plugins";
-                    clicked => { PluginsState.open-requested(); }
-                }
-            }
-            if root.redis-enabled: VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "Keys";
-                    has-icon: true;
-                    icon: Icons.key-round;
-                    variant: ButtonVariant.ghost;
-                    accessible-label: "Browse Redis keys";
-                    clicked => { root.open-redis(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "Builder";
-                    has-icon: true;
-                    icon: Icons.workflow;
-                    variant: ButtonVariant.ghost;
-                    accessible-label: "Visual query builder";
-                    clicked => { BuilderState.open-requested(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "AI";
-                    has-icon: true;
-                    icon: Icons.sparkles;
-                    variant: AiState.visible ? ButtonVariant.secondary : ButtonVariant.ghost;
-                    accessible-label: "AI assistant";
-                    clicked => {
-                        if (AiState.visible) {
-                            AiState.close();
-                        } else {
-                            AiState.open-requested();
-                        }
-                    }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "History";
-                    has-icon: true;
-                    icon: Icons.history;
-                    variant: ButtonVariant.ghost;
-                    accessible-label: "History, snippets and templates";
-                    clicked => { root.open-history(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "Activity";
-                    has-icon: true;
-                    icon: Icons.activity;
-                    variant: ButtonVariant.ghost;
-                    accessible-label: "Activity monitor";
-                    clicked => { root.open-activity(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "Migrations";
-                    has-icon: true;
-                    icon: Icons.git-compare;
-                    variant: ButtonVariant.ghost;
-                    accessible-label: "Schema migrations";
-                    clicked => { root.open-migrations(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    text: "Diagram";
-                    has-icon: true;
-                    icon: Icons.workflow;
-                    variant: ButtonVariant.ghost;
-                    enabled: !root.loading-tables && root.tables-error == "";
-                    accessible-label: "ER diagram of this schema";
-                    clicked => { root.open-diagram(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    has-icon: true;
-                    icon: Icons.refresh-cw;
-                    variant: ButtonVariant.ghost;
-                    enabled: !root.loading-tables;
-                    clicked => { root.refresh-tables(); }
-                }
-            }
-        }
-        Divider { y: parent.height - 1px; }
-    }
 
     HorizontalLayout {
         vertical-stretch: 1;
@@ -257,15 +128,29 @@ export component WorkspaceScreen inherits VerticalLayout {
             horizontal-stretch: 1;
             spacing: 0;
 
-            TabBar {
-                tabs: root.tabs;
-                active: root.active-tab;
-                focus-tick: QueryState.bar-focus-tick;
-                selected(i) => { root.tab-selected(i); }
-                closed(i) => { root.tab-closed(i); }
-                add => { root.new-query(); }
-                context(i, x, y) => { QueryState.tab-context(i, x, y); }
-                navigate(key) => { QueryState.tab-navigate(key); }
+            HorizontalLayout {
+                spacing: 0;
+                TabBar {
+                    horizontal-stretch: 1;
+                    tabs: root.tabs;
+                    active: root.active-tab;
+                    focus-tick: QueryState.bar-focus-tick;
+                    selected(i) => { root.tab-selected(i); }
+                    closed(i) => { root.tab-closed(i); }
+                    add => { root.new-query(); }
+                    context(i, x, y) => { QueryState.tab-context(i, x, y); }
+                    navigate(key) => { QueryState.tab-navigate(key); }
+                }
+                // Buttons that enabled plugins registered.
+                if PluginsState.toolbar.length > 0: Rectangle {
+                    background: Theme.background;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 8px;
+                        PluginToolbarHost { }
+                    }
+                    Divider { y: parent.height - 1px; }
+                }
             }
 
             if root.tabs.length == 0: EmptyState {

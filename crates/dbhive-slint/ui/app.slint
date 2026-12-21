@@ -1,4 +1,13 @@
-import { Theme, Icons, Tone, ButtonVariant, Icon, Button, Divider, TabInfo } from "kit/kit.slint";
+// Bundled fonts (SIL Open Font License, ui/fonts/OFL.txt), so the app looks
+// the same on every system.
+import "fonts/Geist-Regular.ttf";
+import "fonts/Geist-Medium.ttf";
+import "fonts/Geist-SemiBold.ttf";
+import "fonts/GeistMono-Regular.ttf";
+import "fonts/GeistMono-Medium.ttf";
+import "fonts/GeistMono-SemiBold.ttf";
+
+import { Theme, Icons, Tone, ButtonVariant, Icon, Button, Divider, TabInfo, Tooltip, HoverTip } from "kit/kit.slint";
 import { HighlightLine, CompletionItem } from "components/sql_editor.slint";
 import { ConnectionsScreen, ConnectionItem } from "screens/connections.slint";
 import { WorkspaceScreen, TableItem } from "screens/workspace.slint";
@@ -29,6 +38,7 @@ export { SettingsData, ShortcutRowData, Palette }
 
 // Table inspector (a table tab's Data and Structure views).
 import { ClipboardSink } from "kit/kit.slint";
+import { AiState } from "screens/ai_assistant.slint";
 import { InspectorBridge, FilterRowItem, ColumnRowItem, IndexRowItem, RelationRowItem, ReviewItem } from "screens/table_inspector.slint";
 export { InspectorBridge, FilterRowItem, ColumnRowItem, IndexRowItem, RelationRowItem, ReviewItem }
 
@@ -152,7 +162,7 @@ export component AppWindow inherits Window {
     min-width: 900px;
     min-height: 600px;
     background: Theme.background;
-    // Settings > Appearance > Interface font; empty is the system font.
+    // Settings > Appearance > Interface font; the bundled font by default.
     default-font-family: Theme.font-ui;
 
     // Set by the controller: "DB Hive" for the first window, "DB Hive (2)"
@@ -556,33 +566,102 @@ export component AppWindow inherits Window {
 
         // Top bar.
         topbar := Rectangle {
-            height: 44px;
+            height: 48px;
             background: Theme.sidebar;
             // The command search sits in the middle of the bar whatever is
             // either side of it.
-            property <length> search-width: 300px;
+            property <length> search-width: max(200px, min(300px, topbar.width * 0.25));
+            // What the tools have: from the search to the window's edge.
+            property <length> side-room: max(0px, (topbar.width - topbar.search-width) / 2 - 16px);
+            property <bool> labels: topbar.side-room > (root.redis-enabled ? 520px : 440px);
+            // Placed, not laid out in the row, for the reason given below.
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 8px;
-                spacing: 10px;
-                Rectangle { horizontal-stretch: 1; }
-                VerticalLayout {
-                    alignment: center;
-                    Button {
-                        has-icon: true;
-                        icon: Theme.dark ? Icons.sun : Icons.moon;
-                        variant: ButtonVariant.ghost;
-                        clicked => { root.toggle-theme(); }
+                x: topbar.width - self.width - 8px;
+                y: (topbar.height - self.height) / 2;
+                width: topbar.side-room;
+                height: 30px;
+                alignment: end;
+                spacing: 2px;
+                if root.screen == Screen.workspace && root.redis-enabled: Button {
+                    text: topbar.labels ? "Keys" : "";
+                    has-icon: true;
+                    icon: Icons.key-round;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "Browse Redis keys";
+                    clicked => { root.open-redis(); }
+                }
+                if root.screen == Screen.workspace: Button {
+                    text: topbar.labels ? "Ask AI" : "";
+                    has-icon: true;
+                    icon: Icons.sparkles;
+                    variant: AiState.visible ? ButtonVariant.secondary : ButtonVariant.ghost;
+                    accessible-label: "AI assistant";
+                    clicked => { AiState.visible ? AiState.close() : AiState.open-requested(); }
+                }
+                if root.screen == Screen.workspace: Button {
+                    text: topbar.labels ? "Builder" : "";
+                    has-icon: true;
+                    icon: Icons.workflow;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "Visual query builder";
+                    clicked => { BuilderState.open-requested(); }
+                }
+                if root.screen == Screen.workspace: Button {
+                    has-icon: true;
+                    icon: Icons.history;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "History, snippets and templates";
+                    clicked => { HistoryState.open-requested(); }
+                }
+                if root.screen == Screen.workspace: Button {
+                    has-icon: true;
+                    icon: Icons.activity;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "Activity monitor";
+                    clicked => { root.run-command("go-activity-monitor"); }
+                }
+                if root.screen == Screen.workspace: Button {
+                    has-icon: true;
+                    icon: Icons.git-compare;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "Schema migrations";
+                    clicked => { root.run-command("go-migrations"); }
+                }
+                if root.screen == Screen.workspace: Button {
+                    has-icon: true;
+                    icon: Icons.network;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "ER diagram";
+                    clicked => { ErdState.open-requested(); }
+                }
+                if root.screen == Screen.workspace: Button {
+                    has-icon: true;
+                    icon: Icons.plug;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "Plugins";
+                    clicked => { PluginsState.open-requested(); }
+                }
+                if root.screen == Screen.workspace: Rectangle {
+                    width: 9px;
+                    Rectangle {
+                        width: 1px;
+                        height: 18px;
+                        background: Theme.border-strong;
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    Button {
-                        has-icon: true;
-                        icon: Icons.settings;
-                        variant: ButtonVariant.ghost;
-                        clicked => { root.open-settings(); }
-                    }
+                Button {
+                    has-icon: true;
+                    icon: Theme.dark ? Icons.sun : Icons.moon;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: Theme.dark ? "Use the light theme" : "Use the dark theme";
+                    clicked => { root.toggle-theme(); }
+                }
+                Button {
+                    has-icon: true;
+                    icon: Icons.settings;
+                    variant: ButtonVariant.ghost;
+                    accessible-label: "Settings";
+                    clicked => { root.open-settings(); }
                 }
             }
             // In a workspace: the way back, and which connection this is.
@@ -623,7 +702,7 @@ export component AppWindow inherits Window {
                         text: root.workspace-connection-name;
                         color: Theme.foreground;
                         font-size: Theme.size-body;
-                        font-weight: 700;
+                        font-weight: 600;
                         overflow: elide;
                     }
                     if root.workspace-location-label != "": Text {
@@ -702,8 +781,6 @@ export component AppWindow inherits Window {
 
         if root.screen == Screen.workspace: WorkspaceScreen {
             vertical-stretch: 1;
-            redis-enabled: root.redis-enabled;
-            open-redis => { root.open-redis(); }
             sidebar-width <=> root.sidebar-width;
             editor-height <=> root.editor-height;
             sidebar-resize(w) => { root.sidebar-resize(w); }
@@ -751,10 +828,6 @@ export component AppWindow inherits Window {
             completion-accept => { root.workspace-completion-accept(); }
             completion-dismiss => { root.workspace-completion-dismiss(); }
             completion-picked(i) => { root.workspace-completion-picked(i); }
-            open-history => { HistoryState.open-requested(); }
-            open-activity => { root.run-command("go-activity-monitor"); }
-            open-migrations => { root.run-command("go-migrations"); }
-            open-diagram => { ErdState.open-requested(); }
         }
     }
     }
@@ -1024,5 +1097,23 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    // The hint for an icon-only button, above every dialog. Kept inside the
+    // window's edges. It goes away by itself, because a button that is removed
+    // while pointed at (Esc closing its dialog) never says the pointer left.
+    Timer {
+        interval: 5s;
+        running: hover-tip.shown;
+        triggered => { HoverTip.armed = false; }
+    }
+    // Buttons report positions in the window; this element says where the
+    // content starts in it (below the menu bar, where that is in the window).
+    tip-origin := Rectangle { x: 0px; y: 0px; width: 0px; height: 0px; }
+    hover-tip := Tooltip {
+        x: max(8px, min(HoverTip.x - tip-origin.absolute-position.x - self.width / 2, root.width - self.width - 8px));
+        y: min(HoverTip.y - tip-origin.absolute-position.y, root.height - self.height - 8px);
+        text: HoverTip.text;
+        armed: HoverTip.armed;
     }
 }

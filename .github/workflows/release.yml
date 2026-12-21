@@ -97,6 +97,7 @@ jobs:
           dir="DB-Hive-${{ steps.version.outputs.version }}-${{ matrix.name }}"
           mkdir -p "dist/$dir"
           cp "target/${{ matrix.target }}/release/dbhive" "dist/$dir/dbhive"
+          cp crates/dbhive-slint/ui/fonts/OFL.txt "dist/$dir/Geist-OFL.txt"
           tar -C dist -czf "dist/$dir.tar.gz" "$dir"
           rm -r "dist/$dir"
 
@@ -108,6 +109,7 @@ jobs:
           dir="DB-Hive-${{ steps.version.outputs.version }}-${{ matrix.name }}"
           mkdir -p "dist/$dir"
           cp "target/${{ matrix.target }}/release/dbhive.exe" "dist/$dir/DB Hive.exe"
+          cp crates/dbhive-slint/ui/fonts/OFL.txt "dist/$dir/Geist-OFL.txt"
           (cd dist && 7z a -tzip "$dir.zip" "$dir" > /dev/null)
           rm -r "dist/$dir"
 

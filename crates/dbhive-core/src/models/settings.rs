@@ -115,7 +115,7 @@ pub struct ThemeSettings {
     /// Font size for SQL editor (in pixels)
     pub editor_font_size: u32,
 
-    /// Font family for SQL editor
+    /// Font family for SQL editor. Empty means the bundled fixed-width font.
     pub editor_font_family: String,
 
     /// Draw with the CPU instead of the GPU. Uses far less memory (the GPU
@@ -125,12 +125,12 @@ pub struct ThemeSettings {
     pub low_memory_rendering: bool,
 
     /// Font family for the interface (menus, labels, buttons). Empty means
-    /// the system font. Absent from files written before it existed.
+    /// the bundled font. Absent from files written before it existed.
     #[serde(default)]
     pub ui_font_family: String,
 
-    /// Font family for result and table grids. Empty means the interface
-    /// font.
+    /// Font family for result and table grids. Empty means the bundled
+    /// fixed-width font.
     #[serde(default)]
     pub data_font_family: String,
 
@@ -150,7 +150,7 @@ impl Default for ThemeSettings {
             mode: ThemeMode::System,
             accent_color: "#f59e0b".to_string(), // Amber/Honey gold
             editor_font_size: 14,
-            editor_font_family: "Monaco, 'Courier New', monospace".to_string(),
+            editor_font_family: String::new(),
             low_memory_rendering: false,
             ui_font_family: String::new(),
             data_font_family: String::new(),

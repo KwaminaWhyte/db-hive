@@ -25,10 +25,32 @@ export global ShellState {
     // The OS light/dark preference, live. Bound to the style's palette,
     // which the winit backend updates when the OS appearance changes; the
     // controller re-resolves the "System" theme mode on every change.
-    out property <ColorScheme> os-color-scheme: Palette.color-scheme;
+    //
+    // Once a chosen theme has been given back to the OS (`use-scheme(2)`) the
+    // palette only says "unknown", so the answer is read off its background.
+    property <bool> scheme-released: false;
+    property <color> palette-background: Palette.background;
+    out property <ColorScheme> os-color-scheme: Palette.color-scheme != ColorScheme.unknown || !self.scheme-released ? Palette.color-scheme : self.palette-background.to-hsv().value < 0.5 ? ColorScheme.dark : ColorScheme.light;
     changed os-color-scheme => { self.os-color-scheme-changed(); }
 
     callback os-color-scheme-changed;
+
+    // Draw the toolkit's own parts (the in-window menu bar on Linux, the
+    // scroll bars) in the app's theme rather than the OS's: 0 light, 1 dark,
+    // 2 follow the OS.
+    property <bool> scheme-chosen: false;
+    public function use-scheme(mode: int) {
+        if (mode == 2) {
+            if (self.scheme-chosen) {
+                self.scheme-chosen = false;
+                self.scheme-released = true;
+                Palette.color-scheme = ColorScheme.unknown;
+            }
+        } else {
+            self.scheme-chosen = true;
+            Palette.color-scheme = mode == 1 ? ColorScheme.dark : ColorScheme.light;
+        }
+    }
     // 0 light, 1 dark, 2 system.
     callback theme-mode-picked(int);
     // "docs" or "github"; Rust owns the URLs.

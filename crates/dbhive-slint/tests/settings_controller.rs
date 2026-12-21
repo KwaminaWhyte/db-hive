@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use dbhive_core::models::{ConnectionProfile, DbDriver};
 use dbhive_core::state::AppState;
-use dbhive_slint::{AppWindow, Screen, Theme};
+use dbhive_slint::{AppWindow, Palette, Screen, Theme};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model, Timer, TimerMode};
 
@@ -147,7 +147,7 @@ fn settings_open_apply_live_save_rebind_guard_reset_and_close() {
     // 1. The gear opens the dialog. Nothing is dirty yet.
     steps.push(Box::new(|w| {
         // Applied at startup: with no font picked, grid digits must line up.
-        let grid = dbhive_ui_model::editor_prefs::grid_family("", "", std::env::consts::OS);
+        let grid = dbhive_ui_model::editor_prefs::grid_family("");
         let shown = w.global::<Theme>().get_font_data();
         check!(
             shown.as_str() == grid,
@@ -190,6 +190,14 @@ fn settings_open_apply_live_save_rebind_guard_reset_and_close() {
             !theme.get_dark(),
             "choosing Light did not switch the theme live"
         );
+        // The toolkit's own parts (Linux menu bar, scroll bars) follow it.
+        let toolkit = |w: &AppWindow| format!("{:?}", w.global::<Palette>().get_color_scheme());
+        check!(toolkit(w) == "Light", "toolkit is {}", toolkit(w));
+        w.invoke_settings_theme_selected(2); // Dark
+        check!(toolkit(w) == "Dark", "toolkit is {}", toolkit(w));
+        w.invoke_settings_theme_selected(0); // System: handed back to the OS
+        check!(toolkit(w) == "Unknown", "toolkit is {}", toolkit(w));
+        w.invoke_settings_theme_selected(1);
 
         w.invoke_settings_accent_preset_picked(1); // blue
         check!(

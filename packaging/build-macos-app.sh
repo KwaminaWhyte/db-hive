@@ -11,8 +11,9 @@
 # passwords live in the OS keychain, and macOS grants keychain items to a
 # stable code identity. An unsigned binary is a different identity every
 # time it is rebuilt, so it cannot read back what a previous build stored:
-# the app will prompt for passwords it already saved. Signing with a stable
-# identity, even an ad-hoc one for local use, fixes that.
+# the app will prompt for passwords it already saved. Ad-hoc signing (the
+# default here) has the same problem: its identity is the build's own hash.
+# Only a real certificate passed with --sign keeps one identity.
 
 set -euo pipefail
 
@@ -21,7 +22,7 @@ APP_NAME="DB Hive"
 BUNDLE_ID="com.kwamina.db-hive"
 VERSION="$(grep -m1 '^version' "$ROOT/crates/dbhive-slint/Cargo.toml" | cut -d'"' -f2)"
 
-SIGN_IDENTITY="-"   # ad-hoc by default; stable enough for the keychain locally
+SIGN_IDENTITY="-"   # ad-hoc by default
 TARGET=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -70,6 +71,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# The bundled fonts' licence has to travel with them.
+mkdir -p "$APP/Contents/Resources/licenses"
+cp "$ROOT/crates/dbhive-slint/ui/fonts/OFL.txt" "$APP/Contents/Resources/licenses/Geist-OFL.txt"
 
 # Bundled plugins. `bundled_source` looks in ../Resources/plugins relative
 # to the executable, so this is what makes plugin install work from the .app

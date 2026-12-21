@@ -15,14 +15,17 @@
 //!   only exact for single-width characters, the same limit the unwrapped
 //!   editor has.
 
-/// A monospace family that ships with each desktop platform.
-pub fn platform_monospace(os: &str) -> &'static str {
-    match os {
-        "macos" => "Menlo",
-        "windows" => "Consolas",
-        _ => "DejaVu Sans Mono",
-    }
-}
+/// The bundled interface font (`ui/fonts`), so the app looks the same on every
+/// system.
+pub const BUNDLED_SANS: &str = "Geist";
+
+/// The bundled fixed-width font: code, and the data grids, whose number
+/// columns only line up when every digit has the same width.
+pub const BUNDLED_MONO: &str = "Geist Mono";
+
+/// The editor font older versions wrote as their default. Files still hold it,
+/// and it was never a choice, so it means "no preference".
+const OLD_EDITOR_DEFAULT: &str = "Monaco, 'Courier New', monospace";
 
 /// The family to ask for, and the one to use if that is not monospace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,23 +44,41 @@ const GENERIC: [&str; 6] = [
     "cursive",
 ];
 
-/// The editor's font from the setting's text, for the platform `os`
-/// (`std::env::consts::OS`).
-pub fn font_choice(setting: &str, os: &str) -> FontChoice {
-    let fallback = platform_monospace(os).to_string();
-    let family = setting
-        .split(',')
-        .map(|f| f.trim().trim_matches(|c| c == '\'' || c == '"').trim())
-        .find(|f| !f.is_empty() && !GENERIC.iter().any(|g| g.eq_ignore_ascii_case(f)))
-        .map(str::to_string)
-        .unwrap_or_else(|| fallback.clone());
-    FontChoice { family, fallback }
+/// The editor's font from the setting's text. Falls back to the bundled one.
+pub fn font_choice(setting: &str) -> FontChoice {
+    let named = editor_family(setting);
+    FontChoice {
+        family: if named.is_empty() {
+            BUNDLED_MONO.to_string()
+        } else {
+            named
+        },
+        fallback: BUNDLED_MONO.to_string(),
+    }
+}
+
+/// The family picked for the editor, or empty when none was.
+pub fn editor_family(setting: &str) -> String {
+    if setting.trim() == OLD_EDITOR_DEFAULT {
+        String::new()
+    } else {
+        family_name(setting)
+    }
+}
+
+/// The interface's font: the one picked, else the bundled one.
+pub fn interface_family(setting: &str) -> String {
+    let named = family_name(setting);
+    if named.is_empty() {
+        BUNDLED_SANS.to_string()
+    } else {
+        named
+    }
 }
 
 /// The family a free-form font setting names, for a section that may use any
 /// font (the interface, the data grids): the first family in the list that is
-/// not a generic CSS one. Empty means "no preference", which the window reads
-/// as its default font.
+/// not a generic CSS one. Empty means "no preference".
 pub fn family_name(setting: &str) -> String {
     setting
         .split(',')
@@ -67,17 +88,14 @@ pub fn family_name(setting: &str) -> String {
         .to_string()
 }
 
-/// The data grids' font: the one picked for them, else the interface's.
-///
-/// With neither picked, macOS would use San Francisco, whose digits have
-/// different widths, so a column of numbers would not line up. Helvetica's
-/// are all the same width.
-pub fn grid_family(data: &str, interface: &str, os: &str) -> String {
-    let data = family_name(data);
-    if data.is_empty() && family_name(interface).is_empty() && os == "macos" {
-        "Helvetica".to_string()
+/// The data grids' font: the one picked for them, else the bundled fixed-width
+/// one.
+pub fn grid_family(setting: &str) -> String {
+    let named = family_name(setting);
+    if named.is_empty() {
+        BUNDLED_MONO.to_string()
     } else {
-        data
+        named
     }
 }
 
@@ -184,12 +202,19 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_font_keeps_digits_aligned_unless_one_was_picked() {
-        assert_eq!(super::grid_family("", "", "macos"), "Helvetica");
-        assert_eq!(super::grid_family("Menlo", "", "macos"), "Menlo");
-        // Empty: the window follows the interface font.
-        assert_eq!(super::grid_family("", "Avenir", "macos"), "");
-        assert_eq!(super::grid_family("", "", "windows"), "");
+    fn bundled_fonts_are_used_until_one_is_picked() {
+        assert_eq!(super::interface_family(""), "Geist");
+        assert_eq!(super::interface_family("Avenir"), "Avenir");
+        assert_eq!(super::grid_family(""), "Geist Mono");
+        assert_eq!(super::grid_family("Menlo"), "Menlo");
+    }
+
+    #[test]
+    fn the_old_saved_editor_default_is_not_a_choice() {
+        let f = font_choice("Monaco, 'Courier New', monospace");
+        assert_eq!(f.family, "Geist Mono");
+        // Picking Monaco itself still works.
+        assert_eq!(font_choice("Monaco").family, "Monaco");
     }
 
     #[test]
@@ -233,19 +258,13 @@ mod tests {
 
     #[test]
     fn the_first_named_family_wins_and_generics_fall_back() {
-        let f = font_choice("Monaco, 'Courier New', monospace", "macos");
+        let f = font_choice("Monaco, monospace");
         assert_eq!(f.family, "Monaco");
-        assert_eq!(f.fallback, "Menlo");
-        assert_eq!(
-            font_choice("\"JetBrains Mono\"", "linux").family,
-            "JetBrains Mono"
-        );
-        assert_eq!(font_choice("monospace", "windows").family, "Consolas");
-        assert_eq!(font_choice("  ", "linux").family, "DejaVu Sans Mono");
-        assert_eq!(
-            font_choice("ui-monospace, Fira Code", "macos").family,
-            "Fira Code"
-        );
+        assert_eq!(f.fallback, "Geist Mono");
+        assert_eq!(font_choice("\"JetBrains Mono\"").family, "JetBrains Mono");
+        assert_eq!(font_choice("monospace").family, "Geist Mono");
+        assert_eq!(font_choice("  ").family, "Geist Mono");
+        assert_eq!(font_choice("ui-monospace, Fira Code").family, "Fira Code");
     }
 
     #[test]

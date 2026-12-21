@@ -278,7 +278,7 @@ fn run_errors(w: &AppWindow) -> Vec<String> {
 /// 40px lower here: this server has several databases, so the database
 /// picker sits above the filter box.
 fn row_pos(row: usize) -> LogicalPosition {
-    LogicalPosition::new(120.0, 265.0 + 30.0 * row as f32)
+    LogicalPosition::new(120.0, 231.0 + 32.0 * row as f32)
 }
 
 fn pointer(w: &AppWindow, at: LogicalPosition, button: PointerEventButton) {

@@ -54,9 +54,11 @@ impl Default for SettingsState {
 }
 
 pub(super) fn read_system_dark(w: &AppWindow) -> Option<bool> {
-    // `Palette` is the style's own colour-scheme global; the format avoids
-    // naming the generated enum.
-    let scheme = format!("{:?}", w.global::<crate::Palette>().get_color_scheme());
+    // The format avoids naming the generated enum.
+    let scheme = format!(
+        "{:?}",
+        w.global::<crate::ShellState>().get_os_color_scheme()
+    );
     match scheme.as_str() {
         "Dark" => Some(true),
         "Light" => Some(false),

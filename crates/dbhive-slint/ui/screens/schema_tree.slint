@@ -160,11 +160,11 @@ export global TreeState {
 
 export component SchemaTreePanel inherits Rectangle {
     // Row height plus the layout spacing, for scrolling the cursor into view.
-    property <length> pitch: 30px;
+    property <length> pitch: 32px;
     property <int> cursor: TreeState.cursor;
     property <int> focus-tick: TreeState.focus-tick;
 
-    background: Theme.background;
+    background: Theme.sidebar;
     accessible-role: tree;
     accessible-label: "Schema browser";
 
@@ -189,11 +189,12 @@ export component SchemaTreePanel inherits Rectangle {
         HorizontalLayout {
             spacing: 4px;
             Text {
-                text: "SCHEMA" + (TreeState.table-count > 0 ? " (" + TreeState.table-count + ")" : "");
-                color: Theme.muted-foreground;
+                text: "SCHEMA" + (TreeState.table-count > 0 ? "  " + TreeState.table-count : "");
+                color: Theme.dim-foreground;
+                font-family: Theme.font-code;
                 font-size: Theme.size-small;
-                font-weight: 600;
-                letter-spacing: 0.6px;
+                font-weight: 500;
+                letter-spacing: 1px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }

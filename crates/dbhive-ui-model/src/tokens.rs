@@ -26,6 +26,8 @@ pub struct Palette {
 
     // Text, in descending emphasis.
     pub foreground: Rgb,
+    /// Labels and controls at rest: a step below titles and the active item.
+    pub soft_foreground: Rgb,
     pub muted_foreground: Rgb,
     pub dim_foreground: Rgb,
 
@@ -58,26 +60,27 @@ pub struct Palette {
 }
 
 pub const DARK: Palette = Palette {
-    background: Rgb(9, 10, 14),
-    sidebar: Rgb(13, 14, 19),
-    card: Rgb(19, 20, 26),
-    elevated: Rgb(26, 28, 35),
-    popover: Rgb(24, 25, 32),
+    background: Rgb(14, 14, 19),
+    sidebar: Rgb(17, 17, 23),
+    card: Rgb(21, 21, 28),
+    elevated: Rgb(28, 28, 37),
+    popover: Rgb(26, 26, 34),
 
-    foreground: Rgb(240, 241, 244),
-    muted_foreground: Rgb(150, 153, 162),
-    dim_foreground: Rgb(104, 108, 118),
+    foreground: Rgb(243, 242, 239),
+    soft_foreground: Rgb(197, 196, 204),
+    muted_foreground: Rgb(145, 143, 155),
+    dim_foreground: Rgb(104, 103, 116),
 
     primary: Rgb(248, 176, 42),
     primary_foreground: Rgb(24, 17, 2),
-    primary_soft: Rgb(48, 39, 18),
+    primary_soft: Rgb(46, 37, 20),
 
-    secondary: Rgb(30, 32, 40),
-    hover: Rgb(38, 41, 50),
-    pressed: Rgb(46, 49, 60),
+    secondary: Rgb(28, 28, 37),
+    hover: Rgb(32, 32, 42),
+    pressed: Rgb(41, 41, 53),
 
-    border: Rgb(38, 40, 49),
-    border_strong: Rgb(58, 61, 72),
+    border: Rgb(33, 33, 43),
+    border_strong: Rgb(54, 54, 68),
 
     destructive: Rgb(248, 113, 113),
     destructive_soft: Rgb(56, 26, 28),
@@ -101,6 +104,7 @@ pub const LIGHT: Palette = Palette {
     popover: Rgb(255, 255, 255),
 
     foreground: Rgb(17, 19, 24),
+    soft_foreground: Rgb(62, 65, 74),
     muted_foreground: Rgb(98, 103, 113),
     dim_foreground: Rgb(142, 147, 158),
 
@@ -157,6 +161,7 @@ pub fn fields(p: &Palette) -> Vec<(&'static str, Rgb)> {
         ("elevated", p.elevated),
         ("popover", p.popover),
         ("foreground", p.foreground),
+        ("soft_foreground", p.soft_foreground),
         ("muted_foreground", p.muted_foreground),
         ("dim_foreground", p.dim_foreground),
         ("primary", p.primary),

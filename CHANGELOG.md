@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- A new look across the whole app: calmer dark surfaces, softer text,
+  rounded tabs, a clearer selected table in the schema tree, and more room
+  for the data because the tools moved into the top bar.
+- Two bundled fonts, Geist and Geist Mono, so the app looks the same on
+  macOS, Windows and Linux. Data grids and the SQL editor use Geist Mono,
+  whose digits line up. A font picked in Settings > Appearance still wins.
+- Icon-only buttons show their name when the pointer rests on them.
+- The Redis key browser opens from the top bar, and buttons added by plugins
+  sit beside the tabs.
+- Fixed: on Linux the menu bar could be unreadable when the app's theme
+  differed from the system's, and the first Redis value was cut off.
+
 ## 0.23.3
 
 - Dependencies upgraded: Slint 1.19, the Redis, SQLite, MySQL, SQL

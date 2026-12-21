@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dbhive_core::drivers::{DatabaseDriver, QueryResult};
-use dbhive_ui_model::editor_prefs::{family_name, font_choice, grid_family};
+use dbhive_ui_model::editor_prefs::{font_choice, grid_family, interface_family};
 use dbhive_ui_model::format::{cancelled_summary, is_cancelled};
 use dbhive_ui_model::query_tabs::{
     bar_key, bulk_close_prompt, cycle, tab_menu, tabs_to_close, BarKey, GridSelection, TabMenuEntry,
@@ -340,19 +340,12 @@ impl Ctx {
             return;
         };
         let theme = self.session.borrow().settings.editor.draft().theme.clone();
-        let font = font_choice(&theme.editor_font_family, std::env::consts::OS);
+        let font = font_choice(&theme.editor_font_family);
         // Per-section fonts: the interface, the data grids, and code shown
         // outside the editor (which follows the editor's family).
         let t = w.global::<crate::Theme>();
-        t.set_font_ui(family_name(&theme.ui_font_family).into());
-        t.set_font_data(
-            grid_family(
-                &theme.data_font_family,
-                &theme.ui_font_family,
-                std::env::consts::OS,
-            )
-            .into(),
-        );
+        t.set_font_ui(interface_family(&theme.ui_font_family).into());
+        t.set_font_data(grid_family(&theme.data_font_family).into());
         t.set_font_code(font.family.as_str().into());
         let p = w.global::<EditorPrefs>();
         p.set_family(font.family.into());

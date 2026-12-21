@@ -59,11 +59,14 @@ impl Ctx {
             return;
         };
         let mode = self.session.borrow().settings.editor.draft().theme.mode;
-        w.global::<ShellState>().set_theme_mode(match mode {
+        let index = match mode {
             ThemeMode::Light => 0,
             ThemeMode::Dark => 1,
             ThemeMode::System => 2,
-        });
+        };
+        let shell = w.global::<ShellState>();
+        shell.set_theme_mode(index);
+        shell.invoke_use_scheme(index);
     }
 
     fn theme_mode_picked(self: &Rc<Self>, index: i32) {

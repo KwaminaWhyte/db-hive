@@ -144,8 +144,9 @@ export component ResultsGrid inherits Rectangle {
                         Text {
                             text: col.title;
                             color: index == root.sort-column ? Theme.foreground : Theme.muted-foreground;
+                            font-family: Theme.font-code;
                             font-size: Theme.size-small;
-                            font-weight: 600;
+                            font-weight: 500;
                             vertical-alignment: center;
                             overflow: elide;
                         }
@@ -197,7 +198,7 @@ export component ResultsGrid inherits Rectangle {
                         : r == root.selected-row ? Theme.primary-soft
                         : row.added ? Theme.success-soft
                         : row.checked ? Theme.primary-soft.transparentize(0.5)
-                        : (mod(r, 2) == 0 ? transparent : Theme.hover.transparentize(0.5));
+                        : (mod(r, 2) == 0 ? transparent : Theme.hover.transparentize(0.75));
                     if root.selectable: Rectangle {
                         x: root.number-width;
                         width: root.check-width;
@@ -251,9 +252,10 @@ export component ResultsGrid inherits Rectangle {
                             x: 12px;
                             width: parent.width - 20px;
                             text: cell.is-null ? "NULL" : cell.text;
-                            color: cell.is-null || cell.placeholder || row.deleted ? Theme.dim-foreground : Theme.foreground;
+                            color: cell.is-null || cell.placeholder || row.deleted ? Theme.dim-foreground
+                                : r == root.selected-row ? Theme.foreground : Theme.soft-foreground;
                             font-italic: cell.is-null || cell.placeholder;
-                            font-size: Theme.size-body;
+                            font-size: Theme.size-label;
                             font-family: Theme.font-data;
                             vertical-alignment: center;
                             horizontal-alignment: root.columns[c].numeric && !cell.is-null ? right : left;

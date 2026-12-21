@@ -119,14 +119,14 @@ fn menu_labels(w: &AppWindow) -> Vec<String> {
 }
 
 /// Where the tree's rows sit. The sidebar is a fixed width and its rows a
-/// fixed pitch, so a row is found by arithmetic: 28px rows, 2px apart, the
-/// first centred 225px down once the fallback menu bar, top bar, workspace
-/// toolbar, tree header and filter box above it are counted. (A connection
+/// fixed pitch, so a row is found by arithmetic: 32px apart, the
+/// first centred 191px down once the fallback menu bar, top bar,
+/// tree header and filter box above it are counted. (A connection
 /// with several databases adds the 40px database picker; SQLite has one.) Each click is
 /// checked against the cursor it should have set, so a layout change shows up
 /// as a clear failure here rather than as a click on the wrong row.
 fn row_pos(row: usize) -> LogicalPosition {
-    LogicalPosition::new(120.0, 225.0 + 30.0 * row as f32)
+    LogicalPosition::new(120.0, 191.0 + 32.0 * row as f32)
 }
 
 fn pointer(w: &AppWindow, at: LogicalPosition, button: PointerEventButton) {

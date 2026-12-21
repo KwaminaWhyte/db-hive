@@ -101,5 +101,5 @@ fn a_long_dropdown_searches_and_reports_the_original_position() {
     assert_eq!(*picked.borrow(), vec![6, 5, 0, 1]);
 }
 
-/// Middle of the picker, 77px above the first tree row in `schema_tree_postgres.rs`.
-const PICKER_Y: f32 = 188.0;
+/// Middle of the picker, 79px above the first tree row in `schema_tree_postgres.rs`.
+const PICKER_Y: f32 = 152.0;

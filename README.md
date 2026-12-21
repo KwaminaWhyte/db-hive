@@ -261,7 +261,7 @@ The full list is in [docs/slint-migration/plan.md](docs/slint-migration/plan.md)
 - **Asked for a password every time.** Tick **Remember** in the prompt, and on
   Linux make sure a keyring service (GNOME Keyring or KWallet) is running.
 - **A font you picked does not show.** The editor needs a monospace font and
-  falls back to the platform's when the chosen one is proportional.
+  falls back to Geist Mono when the chosen one is proportional.
 - **Backup or restore is unavailable.** Install the server's client tools
   (`pg_dump` and `psql`, or `mysqldump` and `mysql`) and put them on `PATH`.
 
@@ -281,4 +281,5 @@ Inspired by [Beekeeper Studio](https://www.beekeeperstudio.io/),
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The bundled Geist and Geist Mono fonts are under
+the [SIL Open Font License](crates/dbhive-slint/ui/fonts/OFL.txt).

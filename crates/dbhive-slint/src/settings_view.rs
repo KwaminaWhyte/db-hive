@@ -64,7 +64,7 @@ fn strings(items: Vec<&str>) -> ModelRc<SharedString> {
 /// What a font picker shows for a setting: its first real family, or the
 /// name of what it falls back to.
 fn font_label(setting: &str, default: &str) -> SharedString {
-    let family = dbhive_ui_model::editor_prefs::family_name(setting);
+    let family = dbhive_ui_model::editor_prefs::editor_family(setting);
     if family.is_empty() {
         default.into()
     } else {
@@ -154,9 +154,9 @@ pub fn data(ed: &SettingsEditor, view: &View) -> SettingsData {
         font_family: d.theme.editor_font_family.as_str().into(),
         ui_font: d.theme.ui_font_family.as_str().into(),
         data_font: d.theme.data_font_family.as_str().into(),
-        ui_font_label: font_label(&d.theme.ui_font_family, "System font"),
-        data_font_label: font_label(&d.theme.data_font_family, "Interface font"),
-        editor_font_label: font_label(&d.theme.editor_font_family, "Platform monospace"),
+        ui_font_label: font_label(&d.theme.ui_font_family, "Geist (built in)"),
+        data_font_label: font_label(&d.theme.data_font_family, "Geist Mono (built in)"),
+        editor_font_label: font_label(&d.theme.editor_font_family, "Geist Mono (built in)"),
         low_memory_rendering: d.theme.low_memory_rendering,
         font_options: font_options(crate::font_list::families()),
         mono_font_options: font_options(crate::font_list::monospace_families()),

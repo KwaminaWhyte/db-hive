@@ -24,6 +24,15 @@ export component Icon inherits Image {
     image-fit: contain;
 }
 
+// The hint for the icon-only button under the pointer, in window coordinates.
+// Buttons claim it; the window draws one `Tooltip` from it, above everything.
+export global HoverTip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> armed: false;
+}
+
 export component Button inherits Rectangle {
     in property <string> text;
     in property <image> icon;
@@ -34,9 +43,29 @@ export component Button inherits Rectangle {
 
     property <color> fg: root.variant == ButtonVariant.primary ? Theme.primary-foreground
         : root.variant == ButtonVariant.danger ? Theme.destructive
+        : root.variant == ButtonVariant.ghost && !root.hovered ? Theme.soft-foreground
         : Theme.foreground;
     property <bool> hovered: touch.has-hover && root.enabled;
     property <bool> pressed: touch.pressed && root.enabled;
+
+    // An icon alone does not say what it does, so its accessible name shows
+    // as a hint while the pointer rests on it (`HoverTip`).
+    // Once clicked it has served its purpose, until the pointer comes back.
+    property <bool> tip-spent: false;
+    property <bool> tip-hover: touch.has-hover;
+    changed tip-hover => { root.tip-spent = false; }
+    changed pressed => { if (root.pressed) { root.tip-spent = true; } }
+    property <bool> tip: root.text == "" && touch.has-hover && !root.tip-spent;
+    changed tip => {
+        if (root.tip) {
+            HoverTip.text = root.accessible-label;
+            HoverTip.x = root.absolute-position.x + root.width / 2;
+            HoverTip.y = root.absolute-position.y + root.height + 6px;
+            HoverTip.armed = true;
+        } else if (HoverTip.text == root.accessible-label) {
+            HoverTip.armed = false;
+        }
+    }
 
     min-height: 30px;
     // Buttons keep their natural size. Without this a layout with spare
@@ -219,8 +248,17 @@ component TabChip inherits Rectangle {
     callback wheel(length);
 
     width: 168px;
-    background: root.active ? Theme.background : touch.has-hover ? Theme.hover : transparent;
-    animate background { duration: 90ms; }
+
+    // A rounded chip inset in the bar; the active one is tinted.
+    Rectangle {
+        x: 2px;
+        y: 5px;
+        width: parent.width - 4px;
+        height: parent.height - 10px;
+        border-radius: Theme.radius-control;
+        background: root.active ? Theme.primary-soft : touch.has-hover ? Theme.hover : transparent;
+        animate background { duration: 90ms; }
+    }
 
     accessible-role: tab;
     accessible-label: root.info.title;
@@ -303,12 +341,6 @@ component TabChip inherits Rectangle {
             }
         }
     }
-    // The active tab is marked with the accent along its top edge.
-    Rectangle {
-        y: 0;
-        height: 2px;
-        background: root.active ? Theme.primary : transparent;
-    }
     // Keyboard focus: an outline inside the chip, so it never overlaps a
     // neighbour.
     if root.ring: Rectangle {
@@ -346,8 +378,8 @@ export component TabBar inherits Rectangle {
     // decides which tab that selects.
     callback navigate(string);
 
-    height: 38px;
-    background: Theme.sidebar;
+    height: 40px;
+    background: Theme.background;
     changed focus-tick => { scope.focus(); }
 
     property <length> tab-width: 168px;
@@ -3256,13 +3288,14 @@ export component TreeRowView inherits Rectangle {
         : root.node.kind == TreeRowKind.empty ? Icons.plus
         : Icons.refresh-cw;
     property <color> glyph-tint: root.node.kind == TreeRowKind.error ? Theme.destructive
-        : root.node.active ? Theme.primary
+        : root.node.active || root.cursor ? Theme.primary
         : root.node.dim ? Theme.dim-foreground
         : Theme.muted-foreground;
     property <color> label-color: root.node.kind == TreeRowKind.error ? Theme.destructive
         : root.is-note ? Theme.muted-foreground
         : root.node.dim ? Theme.dim-foreground
-        : Theme.foreground;
+        : root.cursor || root.node.active ? Theme.foreground
+        : Theme.soft-foreground;
 
     height: 28px;
     border-radius: Theme.radius-control;
@@ -3334,7 +3367,7 @@ export component TreeRowView inherits Rectangle {
             text: root.node.label;
             color: root.label-color;
             font-size: Theme.size-label;
-            font-weight: root.node.active ? 600 : 400;
+            font-weight: root.node.active || root.cursor ? 500 : 400;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
@@ -3357,7 +3390,8 @@ export component TreeRowView inherits Rectangle {
         if root.node.detail != "" && !root.node.busy: Text {
             text: root.node.detail;
             color: root.node.kind == TreeRowKind.error || root.node.kind == TreeRowKind.empty
-                ? Theme.primary : Theme.dim-foreground;
+                ? Theme.primary : root.cursor ? Theme.muted-foreground : Theme.dim-foreground;
+            font-family: Theme.font-code;
             font-size: Theme.size-small;
             vertical-alignment: center;
         }
@@ -3548,6 +3582,7 @@ export component CtxMenu inherits Popover {
 // `armed` while hovered and places the tooltip near the pointer; this waits
 // `delay` before showing, so sweeping the pointer across a grid does not
 // flash one per cell, and hides at once when `armed` drops.
+// (`HoverTip` below is the one the icon-only buttons share.)
 export component Tooltip inherits Rectangle {
     in property <string> text;
     in property <bool> armed: false;
