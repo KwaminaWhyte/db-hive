@@ -37,7 +37,7 @@ impl Platform for SnapshotPlatform {
 fn instantiate(name: &str) -> Box<dyn std::any::Any> {
     match name {
         "app" => {
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             c.show().unwrap();
             Box::new(c)
         }
@@ -45,7 +45,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
         // query-tab states: -query, -query-light, -query-error, -query-running,
         // -query-dml, -query-blank, -query-confirm.
         _ if name.starts_with("workspace") => {
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             if name == "workspace-light" || name.ends_with("-light") {
                 c.global::<Theme>().set_dark(false);
             }
@@ -468,7 +468,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
         // `connections-fresh` is the list before any query was run: the side
         // panel is the welcome brand instead of the recent queries.
         "connections" | "connections-light" | "connections-fresh" => {
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             if name == "connections-light" {
                 c.global::<Theme>().set_dark(false);
             }
@@ -589,7 +589,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             Box::new(c)
         }
         "about" | "about-light" => {
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             if name.ends_with("-light") {
                 c.global::<Theme>().set_dark(false);
             }
@@ -602,7 +602,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
         // behind it), -current (up to date), -failed, -checking.
         _ if name.starts_with("about-") => {
             use dbhive_slint::UpdateBridge;
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             if name.ends_with("-light") {
                 c.global::<Theme>().set_dark(false);
             }
@@ -638,7 +638,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             Box::new(c)
         }
         "confirm-host-key" => {
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             let prompt = dbhive_ui_model::host_key_prompt::HostKeyPrompt::new(
                 &dbhive_core::models::UnknownHostKey {
                     host: "bastion.example.com".into(),
@@ -655,7 +655,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             Box::new(c)
         }
         "confirm" => {
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             c.set_confirm_title("Delete connection?".into());
             c.set_confirm_message(
                 "\"Production Postgres\" will be removed. This cannot be undone.".into(),
@@ -666,7 +666,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             Box::new(c)
         }
         "connection-editor" | "connection-editor-sqlite" | "connection-editor-ssh" => {
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             let driver = if name == "connection-editor-sqlite" {
                 dbhive_ui_model::connection_editor::ALL_DRIVERS[2].clone() // Sqlite
             } else {
@@ -699,7 +699,7 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             use dbhive_ui_model::settings::{KeyModifiers, Section, ShortcutField};
             use dbhive_ui_model::settings_editor::SettingsEditor;
 
-            let c = AppWindow::new().expect("AppWindow");
+            let c = new_window();
             c.set_app_version("0.21.0".into());
             let has = |t: &str| name.split('-').any(|p| p == t);
             let mut ed = SettingsEditor::new(AppSettings::default());
@@ -879,7 +879,7 @@ fn history_panel_window(name: &str) -> Box<dyn std::any::Any> {
     use dbhive_ui_model::history::{sync_parameters, QueryTemplate};
     use dbhive_ui_model::history_panel as hp;
 
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if light {
         c.global::<Theme>().set_dark(false);
     }
@@ -1105,7 +1105,7 @@ fn inspector(name: &str) -> Box<dyn std::any::Any> {
         ColumnRowItem, FilterRowItem, IndexRowItem, InspectorBridge, RelationRowItem,
     };
 
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if name.ends_with("-light") {
         c.global::<Theme>().set_dark(false);
     }
@@ -1594,7 +1594,7 @@ fn activity_window(name: &str) -> Box<dyn std::any::Any> {
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
 
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if light {
         c.global::<Theme>().set_dark(false);
     }
@@ -1836,7 +1836,7 @@ fn migrations_window(name: &str) -> Box<dyn std::any::Any> {
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
 
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if light {
         c.global::<Theme>().set_dark(false);
     }
@@ -2224,7 +2224,7 @@ fn import_export_window(name: &str) -> Box<dyn std::any::Any> {
 
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     workspace_behind(&c, light, "Production Postgres", "app · public");
     let g = c.global::<ImportExportState>();
     g.set_visible(true);
@@ -2420,7 +2420,7 @@ fn backup_window(name: &str) -> Box<dyn std::any::Any> {
 
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     workspace_behind(&c, light, "Production Postgres", "app · public");
     let g = c.global::<BackupState>();
     g.set_visible(true);
@@ -2525,7 +2525,7 @@ fn backup_window(name: &str) -> Box<dyn std::any::Any> {
 // The workspace sits behind the panel, as it does in the app.
 
 fn builder_workspace_behind(light: bool, loading: bool) -> AppWindow {
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if light {
         c.global::<Theme>().set_dark(false);
     }
@@ -3031,7 +3031,7 @@ fn er_window(name: &str) -> Box<dyn std::any::Any> {
 
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     erd_workspace_behind(&c, light);
 
     let mut scene = sample_er_scene();
@@ -3123,7 +3123,7 @@ fn designer_window(name: &str) -> Box<dyn std::any::Any> {
 
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     erd_workspace_behind(&c, light);
 
     let mut d = Designer::new();
@@ -3366,7 +3366,7 @@ fn plugins_window(name: &str) -> Box<dyn std::any::Any> {
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
 
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if light {
         c.global::<Theme>().set_dark(false);
     }
@@ -3582,7 +3582,7 @@ fn ai_window(name: &str) -> Box<dyn std::any::Any> {
     let light = name.ends_with("-light");
     let base = name.strip_suffix("-light").unwrap_or(name);
 
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if light {
         c.global::<Theme>().set_dark(false);
     }
@@ -3891,7 +3891,7 @@ fn results_view_fill(
 fn results_window(name: &str) -> Box<dyn std::any::Any> {
     let light = name.ends_with("_light");
     let base = name.trim_end_matches("_light");
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     workspace_behind(&c, light, "Production Postgres", "app · public");
     c.set_workspace_editor_text(SAMPLE_SQL.into());
     c.set_workspace_editor_lines(dbhive_slint::sql_highlight::to_model_for(
@@ -4138,6 +4138,15 @@ fn results_window(name: &str) -> Box<dyn std::any::Any> {
     Box::new(c)
 }
 
+/// A window with the grid font the app picks when Settings has none.
+fn new_window() -> AppWindow {
+    let w = AppWindow::new().expect("AppWindow");
+    let os = std::env::consts::OS;
+    let family = dbhive_ui_model::editor_prefs::grid_family("", "", os);
+    w.global::<Theme>().set_font_data(family.into());
+    w
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let name = args.get(1).map(String::as_str).unwrap_or("app");
@@ -4287,7 +4296,7 @@ fn schema_window(name: &str) -> Box<dyn std::any::Any> {
     use dbhive_core::service_schema::TableRef;
     use dbhive_ui_model::schema_tree::{Caps, Dependents, DropDialog, NavKey, NodeId, SchemaTree};
 
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     let light = name.contains("light");
     workspace_behind(&c, light, "Production Postgres", "app · public");
     let caps = Caps {
@@ -4605,7 +4614,7 @@ fn schema_window(name: &str) -> Box<dyn std::any::Any> {
 fn connflow_window(name: &str) -> Box<dyn std::any::Any> {
     let light = name.ends_with("-light");
     let name = name.trim_end_matches("-light");
-    let c = AppWindow::new().expect("AppWindow");
+    let c = new_window();
     if light {
         c.global::<Theme>().set_dark(false);
     }

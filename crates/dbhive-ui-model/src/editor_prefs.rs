@@ -67,6 +67,20 @@ pub fn family_name(setting: &str) -> String {
         .to_string()
 }
 
+/// The data grids' font: the one picked for them, else the interface's.
+///
+/// With neither picked, macOS would use San Francisco, whose digits have
+/// different widths, so a column of numbers would not line up. Helvetica's
+/// are all the same width.
+pub fn grid_family(data: &str, interface: &str, os: &str) -> String {
+    let data = family_name(data);
+    if data.is_empty() && family_name(interface).is_empty() && os == "macos" {
+        "Helvetica".to_string()
+    } else {
+        data
+    }
+}
+
 /// Installed family names as a picker lists them: sorted without regard to
 /// case, each once, without the hidden families an OS keeps for itself (their
 /// names start with a dot) or blank names.
@@ -167,6 +181,15 @@ mod tests {
 
     fn line(parts: &[(&str, u8)]) -> Vec<(String, u8)> {
         parts.iter().map(|(t, k)| (t.to_string(), *k)).collect()
+    }
+
+    #[test]
+    fn the_grid_font_keeps_digits_aligned_unless_one_was_picked() {
+        assert_eq!(super::grid_family("", "", "macos"), "Helvetica");
+        assert_eq!(super::grid_family("Menlo", "", "macos"), "Menlo");
+        // Empty: the window follows the interface font.
+        assert_eq!(super::grid_family("", "Avenir", "macos"), "");
+        assert_eq!(super::grid_family("", "", "windows"), "");
     }
 
     #[test]

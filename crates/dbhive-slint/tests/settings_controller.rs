@@ -146,6 +146,13 @@ fn settings_open_apply_live_save_rebind_guard_reset_and_close() {
 
     // 1. The gear opens the dialog. Nothing is dirty yet.
     steps.push(Box::new(|w| {
+        // Applied at startup: with no font picked, grid digits must line up.
+        let grid = dbhive_ui_model::editor_prefs::grid_family("", "", std::env::consts::OS);
+        let shown = w.global::<Theme>().get_font_data();
+        check!(
+            shown.as_str() == grid,
+            "grid font was {shown:?}, not {grid:?}"
+        );
         w.invoke_open_settings();
         check!(
             w.get_show_settings(),

@@ -1,6 +1,6 @@
 # The Slint app
 
-DB Hive is one native binary on Slint 1.18. This file records what exists, how
+DB Hive is one native binary on Slint 1.19. This file records what exists, how
 it is verified, and what is still open. UI rules are in `docs/ui-guidelines.md`.
 
 ## Shape

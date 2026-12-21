@@ -1,6 +1,6 @@
 [package]
 name = "dbhive-slint"
-version = "0.23.2"
+version = "0.23.3"
 description = "DB Hive desktop shell (Slint)"
 edition = "2021"
 
@@ -26,13 +26,13 @@ fontdb = "0.24"
 # a deliberate commit, not a side effect of `cargo update`.
 # `software-renderer-systemfonts` lets the headless snapshot tool
 # (examples/snapshot.rs) render real text without a display.
-slint = { version = "=1.18.0", features = ["software-renderer-systemfonts"] }
+slint = { version = "=1.19.1", features = ["software-renderer-systemfonts"] }
 
 [dev-dependencies]
 # Headless backend for interaction tests: real key events, element lookup,
 # no window server. Pinned with slint; the two must move together.
-i-slint-backend-testing = "=1.18.0"
+i-slint-backend-testing = "=1.19.1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 
 [build-dependencies]
-slint-build = "=1.18.0"
+slint-build = "=1.19.1"

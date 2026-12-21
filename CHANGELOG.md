@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.23.3
+
+- All dependencies upgraded: Slint 1.19, the Redis, SQLite, MySQL, SQL
+  Server, Turso and MongoDB drivers, the PostgreSQL pool, networking and
+  keyring. Saved passwords and settings carry over.
+- Fixed by the upgrades: lists that went blank or stuttered while scrolling,
+  text drawn one pixel off, and shortcuts such as Ctrl+V failing with Caps
+  Lock on.
+- On macOS the interface uses the real system font, San Francisco. Data
+  grids stay on a font with equal-width digits so numbers line up; pick
+  another in Settings > Appearance.
+
 ## 0.23.2
 
 - Every dropdown with more than 8 entries now opens as a search box: tables,

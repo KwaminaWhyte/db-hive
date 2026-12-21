@@ -157,6 +157,8 @@ agents report the wiring they need and apply it yourself.
   `GridKey` and `sql_highlight::LineCache`).
 - Tab results are `Arc<QueryResult>` and the grid reads cells from them; do
   not copy rows into strings to show them.
+- redis 1.x fails any command after 500 ms by default; `connection_config` in
+  `drivers/redis.rs` turns that off. Keep it on every new connection.
 - SSL mode semantics live in `ConnectionOptions::effective_ssl_mode`; a
   tunnelled connection verifies against `tls_server_name`, not 127.0.0.1.
 
