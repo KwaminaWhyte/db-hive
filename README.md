@@ -2,7 +2,7 @@
 
 > A database client that is one native Rust binary. No WebView, no Node, no bundler.
 
-![Version](https://img.shields.io/badge/version-0.23.1-blue)
+![Version](https://img.shields.io/badge/version-0.23.2-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 
@@ -239,6 +239,8 @@ built, what was verified and what is still open.
 ## Known limits
 
 - Update checks report a newer release and link to it; they do not install it.
+- The Turso client still depends on an old `rustls` with open advisories; no
+  fixed release of it exists yet.
 - Require does not work for MongoDB or Redis through an SSH tunnel, and no
   driver can yet be told to trust one specific self-signed certificate.
 - SQL Server, MongoDB and Turso, and TLS on SQL Server and MongoDB, have not

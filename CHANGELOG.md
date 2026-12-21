@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.23.2
+
+- Every dropdown with more than 8 entries now opens as a search box: tables,
+  columns and column types in the designer, query builder, import, export and
+  filters, fonts, AI models, connections and databases. Type to filter, move
+  with the arrow keys, Enter to choose, Escape to close. Short lists keep the
+  plain menu.
+- Security: updated dependencies with known vulnerabilities. The SSH library
+  goes from russh 0.45 to 0.66, and the spreadsheet importer and plugin
+  engine no longer pull in old `zip` and `fast-float`. Trusted SSH hosts stay
+  trusted.
+- SSH logins with an RSA key sign with SHA-2 only, never SHA-1. A server too
+  old to accept that refuses the key.
+
 ## 0.23.1
 
 - A new SSH server's key is shown (type and SHA256 fingerprint) and must be

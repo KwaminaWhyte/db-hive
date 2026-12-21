@@ -1,6 +1,6 @@
 [package]
 name = "dbhive-slint"
-version = "0.23.1"
+version = "0.23.2"
 description = "DB Hive desktop shell (Slint)"
 edition = "2021"
 

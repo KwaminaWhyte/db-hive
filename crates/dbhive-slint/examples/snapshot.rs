@@ -124,12 +124,15 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                                 .collect::<Vec<_>>(),
                         ))
                     };
-                    t.set_databases(model(all.clone()));
+                    dbhive_slint::picker::install(&c);
+                    t.set_databases(model(all));
                     schema_click(&c, 120.0, 188.0);
-                    t.set_database_query("pro".into());
-                    t.set_database_matches(model(dbhive_ui_model::schema_tree::filter_choices(
-                        &all, "pro",
-                    )));
+                    for key in ["p", "r", "o"] {
+                        c.window()
+                            .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+                        c.window()
+                            .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+                    }
                 }
             }
 
@@ -784,6 +787,12 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
             }
             theme.set_editor_font_size(a.editor_font_size as f32);
 
+            if has("fonts") {
+                dbhive_slint::font_list::preload();
+                while dbhive_slint::font_list::monospace_families().is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
             c.set_settings(settings_view::data(&ed, &view));
             c.set_show_settings(true);
             if has("confirm") {
@@ -795,6 +804,13 @@ fn instantiate(name: &str) -> Box<dyn std::any::Any> {
                 c.set_show_confirm(true);
             }
             c.show().unwrap();
+            // The editor font's search panel, low in the window where it has
+            // to be moved up to fit.
+            if has("fonts") {
+                dbhive_slint::picker::install(&c);
+                c.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+                schema_click(&c, 860.0, 613.0);
+            }
             Box::new(c)
         }
         "kit-dark" | "kit-light" => {

@@ -7,7 +7,7 @@
 // file draws the rows and reports intents through `TreeState`.
 
 import { ScrollView, ListView } from "std-widgets.slint";
-import { Theme, Icons, Tone, ButtonVariant, Button, TextField, Divider, VDivider, Banner, EmptyState, Icon, Popover, CheckBox, CodeBlock, ListRow, SectionLabel, TreeNode, TreeRowKind, TreeRowView, TreeCodeView, CtxItem, CtxMenu, Dropdown, SearchDropdown } from "../kit/kit.slint";
+import { Theme, Icons, Tone, ButtonVariant, Button, TextField, Divider, VDivider, Banner, EmptyState, Icon, Popover, CheckBox, CodeBlock, ListRow, SectionLabel, TreeNode, TreeRowKind, TreeRowView, TreeCodeView, CtxItem, CtxMenu, Dropdown } from "../kit/kit.slint";
 
 export enum TreeStatus { populated, empty, no-matches, loading, error }
 
@@ -119,11 +119,6 @@ export global TreeState {
     in property <[string]> databases;
     in property <string> database;
     callback database-picked(int);
-    // Long lists get a searchable picker: what was typed, and what matches.
-    in-out property <string> database-query;
-    in property <[string]> database-matches;
-    callback database-query-edited(string);
-    callback database-chosen(string);
 
     callback clicked(int);
     callback double-clicked(int);
@@ -221,19 +216,8 @@ export component SchemaTreePanel inherits Rectangle {
 
         // Which database the tree shows. Picking another switches to it, a
         // deliberate two-step act, unlike a tree row that switched on a click.
-        if TreeState.databases.length > 8: SearchDropdown {
-            value: TreeState.database;
-            matches: TreeState.database-matches;
-            placeholder: "Search databases";
-            empty-text: "No database matches";
-            query <=> TreeState.database-query;
-            accessible-role: combobox;
-            accessible-label: "Database";
-            query-edited(t) => { TreeState.database-query-edited(t); }
-            selected(name) => { TreeState.database-chosen(name); }
-        }
-
-        if TreeState.databases.length > 1 && TreeState.databases.length <= 8: Dropdown {
+        if TreeState.databases.length > 1: Dropdown {
+            search-placeholder: "Search databases";
             value: TreeState.database;
             options: TreeState.databases;
             accessible-role: combobox;

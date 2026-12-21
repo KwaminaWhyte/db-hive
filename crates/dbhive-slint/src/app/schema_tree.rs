@@ -739,36 +739,6 @@ impl Ctx {
 
     // -- Switching database -----------------------------------------------------------------------
 
-    /// The searchable picker's field changed: list what matches.
-    fn tree_database_query(self: &Rc<Self>, query: &str) {
-        let choices = self.session.borrow().tree.model.database_choices();
-        let matches = dbhive_ui_model::schema_tree::filter_choices(&choices, query);
-        if let Some(w) = self.window.upgrade() {
-            w.global::<TreeState>()
-                .set_database_matches(slint::ModelRc::new(slint::VecModel::from(
-                    matches
-                        .into_iter()
-                        .map(slint::SharedString::from)
-                        .collect::<Vec<_>>(),
-                )));
-        }
-    }
-
-    /// The searchable picker chose a database by name.
-    fn tree_database_chosen(self: &Rc<Self>, name: &str) {
-        let index = self
-            .session
-            .borrow()
-            .tree
-            .model
-            .database_choices()
-            .iter()
-            .position(|d| d == name);
-        if let Some(i) = index {
-            self.tree_database_picked(i as i32);
-        }
-    }
-
     /// The sidebar's database picker: entry 0 is the open database.
     fn tree_database_picked(self: &Rc<Self>, index: i32) {
         let picked = usize::try_from(index)
@@ -1633,10 +1603,6 @@ pub(super) fn wire(window: &AppWindow, ctx: &Rc<Ctx>) {
     on!(on_create_table, |ctx| ctx.tree_create_table_here());
     on!(on_menu_chosen, |ctx, i| ctx.tree_menu_chosen(i));
     on!(on_database_picked, |ctx, i| ctx.tree_database_picked(i));
-    on!(on_database_query_edited, |ctx, t| ctx
-        .tree_database_query(&t));
-    on!(on_database_chosen, |ctx, name| ctx
-        .tree_database_chosen(&name));
     on!(on_menu_dismissed, |ctx| ctx.tree_menu_dismissed());
     on!(on_drop_typed_edited, |ctx, t| ctx.tree_drop_typed(&t));
     on!(on_drop_cascade_toggled, |ctx| ctx

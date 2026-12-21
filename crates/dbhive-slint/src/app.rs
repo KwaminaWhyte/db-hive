@@ -1794,6 +1794,7 @@ pub(crate) fn build_window(
     load_error: Option<String>,
 ) -> Result<(AppWindow, Rc<Ctx>), slint::PlatformError> {
     let window = AppWindow::new()?;
+    crate::picker::install(&window);
     window.set_window_title(options.title.clone().into());
 
     let ctx = Rc::new(Ctx {

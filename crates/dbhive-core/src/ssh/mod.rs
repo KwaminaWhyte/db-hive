@@ -5,10 +5,8 @@
 
 use crate::models::connection::{SshAuthMethod, SshConfig};
 use crate::models::{DbError, UnknownHostKey};
-use async_trait::async_trait;
 use russh::client;
-use russh_keys::key;
-use russh_keys::key::PublicKey;
+use russh::keys::{Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use std::collections::HashMap;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -46,15 +44,26 @@ struct SshClientHandler {
     rejection: Arc<StdMutex<Option<DbError>>>,
 }
 
-#[async_trait]
 impl client::Handler for SshClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &key::PublicKey,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        match verify_host_key(&self.host, self.port, server_public_key) {
+        let verdict = match server_public_key {
+            PublicKeyOrCertificate::PublicKey { key, hash_alg } => {
+                verify_host_key(&self.host, self.port, key, *hash_alg)
+            }
+            // Host certificates are never advertised (the default
+            // `host_key_certificates` list is empty), so a server cannot
+            // present one. Should that ever change, refuse: there is no
+            // certificate authority to check it against.
+            PublicKeyOrCertificate::Certificate(_) => Err(DbError::ConnectionError(
+                "SSH host certificates are not supported".to_string(),
+            )),
+        };
+        match verdict {
             Ok(()) => Ok(true),
             Err(error) => {
                 // An unknown key is a question for the user, not a failure
@@ -172,10 +181,48 @@ fn check_host_key_at(
     }
 }
 
+/// The fingerprint the known hosts store keeps for a key: the SHA-256 of the
+/// key's SSH wire encoding, in unpadded standard base64, with no `SHA256:`
+/// prefix.
+///
+/// This is the form every stored fingerprint has, so it must never change:
+/// a different form would turn every trusted host into a "changed" one.
+fn host_key_fingerprint(key: &PublicKey) -> String {
+    let printed = key.fingerprint(HashAlg::Sha256).to_string();
+    match printed.strip_prefix("SHA256:") {
+        Some(bare) => bare.to_string(),
+        None => printed,
+    }
+}
+
+/// The key type shown to the user, such as `ssh-ed25519`. For an RSA key it
+/// names the signature algorithm when the handshake reported one.
+fn host_key_type(key: &PublicKey, hash_alg: Option<HashAlg>) -> String {
+    match key.algorithm() {
+        Algorithm::Rsa { hash } => Algorithm::Rsa {
+            hash: hash_alg.or(hash),
+        }
+        .as_str()
+        .to_string(),
+        other => other.as_str().to_string(),
+    }
+}
+
 /// Verify a server host key against the known hosts store.
-fn verify_host_key(host: &str, port: u16, key: &PublicKey) -> Result<(), DbError> {
+fn verify_host_key(
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    hash_alg: Option<HashAlg>,
+) -> Result<(), DbError> {
     let path = locate_known_hosts()?;
-    check_host_key_at(&path, host, port, key.name(), &key.fingerprint())
+    check_host_key_at(
+        &path,
+        host,
+        port,
+        &host_key_type(key, hash_alg),
+        &host_key_fingerprint(key),
+    )
 }
 
 /// Record `fingerprint` as the trusted key of `host:port` in the file at
@@ -320,7 +367,7 @@ impl SshTunnelManager {
                         DbError::AuthError(format!("SSH password authentication failed: {}", e))
                     })?;
 
-                if !auth_result {
+                if !auth_result.success() {
                     return Err(DbError::AuthError(
                         "SSH authentication failed: incorrect password".to_string(),
                     ));
@@ -341,7 +388,7 @@ impl SshTunnelManager {
                 // The SSH secret doubles as the passphrase for an encrypted
                 // key; empty or absent means the key is not encrypted.
                 let passphrase = ssh_password.as_deref().filter(|p| !p.is_empty());
-                let key = russh_keys::decode_secret_key(
+                let key = russh::keys::decode_secret_key(
                     std::str::from_utf8(&key_data).map_err(|e| {
                         DbError::AuthError(format!("Invalid UTF-8 in key file: {}", e))
                     })?,
@@ -349,14 +396,29 @@ impl SshTunnelManager {
                 )
                 .map_err(|e| DbError::AuthError(format!("Failed to parse private key: {}", e)))?;
 
+                // An RSA key signs with the strongest SHA-2 hash the server
+                // says it takes. A server that says nothing gets SHA-512, and
+                // SHA-1 is never offered.
+                let hash_alg = if key.algorithm().is_rsa() {
+                    match session.best_supported_rsa_hash().await {
+                        Ok(Some(Some(hash))) => Some(hash),
+                        _ => Some(HashAlg::Sha512),
+                    }
+                } else {
+                    None
+                };
+
                 let auth_result = session
-                    .authenticate_publickey(&config.username, Arc::new(key))
+                    .authenticate_publickey(
+                        &config.username,
+                        PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
+                    )
                     .await
                     .map_err(|e| {
                         DbError::AuthError(format!("SSH key authentication failed: {}", e))
                     })?;
 
-                if !auth_result {
+                if !auth_result.success() {
                     return Err(DbError::AuthError(
                         "SSH key authentication failed".to_string(),
                     ));
@@ -632,6 +694,48 @@ mod tests {
 
         assert!(trust_host_key_at(&path, "", 22, "fp-a").is_err());
         assert!(trust_host_key_at(&path, "bastion", 22, "  ").is_err());
+    }
+
+    /// Fixed public keys with the fingerprints russh-keys 0.45 produced for
+    /// them (captured before the move to russh 0.66; the same values
+    /// `ssh-keygen -lf` prints after `SHA256:`). Stored fingerprints were
+    /// written in this form, so a change here would make every trusted host
+    /// look like a changed one.
+    #[test]
+    fn fingerprints_keep_the_form_already_stored_in_known_hosts() {
+        let cases = [
+            (
+                "AAAAC3NzaC1lZDI1NTE5AAAAIHxZV8mOEO26bjEAMH8G4jWCFZjMQlbcYGQMfSRRvZHP",
+                "ssh-ed25519",
+                "CGLPIf5VuDBl5KgUpqJCUDcN9O4h+yxqaZCwVFQoblM",
+            ),
+            (
+                "AAAAB3NzaC1yc2EAAAADAQABAAABAQDW/J7eI8aWMNTb2+DtJmuHRgycFz5ZDjYYgaFQjxLv0SSX\
+                 IFlFKIa/OKqFoJwqYoEGDfzdPp/vnIqrqTKNd/LmjgjLJ5E4/ylFBpFuN0E9lDLGurGMxSJCwdIu\
+                 LXclL89jKBjkpD+fP3FDBdpZlTOHL2nlwcvBwze19C9D2+jeSX/YHsyADTZhCGr1lz14oIXGUrAk\
+                 RzbUGwA8qd/kegNJ7Vb7rTzNVyey/h5y+ZfPeep2DWC6kMWZitgPTcqlc5faHZEGJrG8HcF4C4f9\
+                 rsWqlw627voyUoQfwqDafkIyTFdoT6R3SNetpdOerXk1NEhbGLPh64KMiznVuk1oE5mn",
+                "ssh-rsa",
+                "TYmH41qQDXD/aQRG0hITp/Dwl1ro5aTLYXPv2VO1G+4",
+            ),
+            (
+                "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC3TbImKMryXFprmpzhlPfQG\
+                 4VZd7fZIIcqZivgtgmcOLZ/nEPo5AQbLl2O9ieqJurPvUOgm+MAfW8ijKuGM0jg=",
+                "ecdsa-sha2-nistp256",
+                "+GQJGv5+hYiRCii4ZsUIYnczjH1DeBgrcQnhmp3e4ik",
+            ),
+        ];
+        for (blob, key_type, fingerprint) in cases {
+            let key = russh::keys::parse_public_key_base64(blob).unwrap();
+            assert_eq!(host_key_fingerprint(&key), fingerprint, "{key_type}");
+            assert_eq!(host_key_type(&key, None), key_type);
+            assert!(!host_key_fingerprint(&key).contains(':'), "no prefix");
+            assert!(!host_key_fingerprint(&key).ends_with('='), "no padding");
+        }
+        // An RSA key is named after the signature algorithm when one is known.
+        let rsa = russh::keys::parse_public_key_base64(cases[1].0).unwrap();
+        assert_eq!(host_key_type(&rsa, Some(HashAlg::Sha256)), "rsa-sha2-256");
+        assert_eq!(host_key_type(&rsa, Some(HashAlg::Sha512)), "rsa-sha2-512");
     }
 
     #[test]

@@ -781,21 +781,60 @@ export component TextField inherits Rectangle {
     }
 }
 
+// What a long Dropdown lists for the text typed into its search field. The
+// rule lives in Rust (`dbhive_ui_model::picker`, wired in `src/picker.rs`).
+export global PickerSearch {
+    // Positions in `options` that match `query`, best first.
+    pure callback matches(options: [string], query: string) -> [int];
+}
+
 // A field-styled picker. Options are just labels; the caller maps the
 // selected index back to whatever type it means (a driver, an enum, ...),
 // which keeps this component free of any domain type.
+//
+// A short list opens as a native menu. A list too long to scan opens a panel
+// with a search field instead; callers do nothing to get it, and `selected`
+// always reports the position in `options`, never in the filtered list.
 export component Dropdown inherits Rectangle {
     in property <[string]> options;
     in property <string> value;
     in property <bool> enabled: true;
+    in property <string> search-placeholder: "Search";
     callback selected(int);
+
+    // Longest list that is still quicker to read than to search.
+    property <int> menu-limit: 8;
+    property <length> item-height: 28px;
+    property <string> query;
+    property <[int]> matches: PickerSearch.matches(root.options, root.query);
+    // The match Enter takes, moved by the arrow keys.
+    property <int> cursor: 0;
+    // Rows shown before the list scrolls.
+    property <int> shown: min(root.menu-limit, max(1, root.matches.length));
 
     min-height: 32px;
     background: Theme.card;
     border-radius: Theme.radius-control;
     border-width: 1px;
-    border-color: area.has-hover && root.enabled ? Theme.border-strong : Theme.border;
+    border-color: (area.has-hover && root.enabled) || panel.is-open ? Theme.border-strong : Theme.border;
     opacity: root.enabled ? 1 : 0.5;
+
+    function open() {
+        if (root.options.length > root.menu-limit) {
+            root.query = "";
+            root.cursor = 0;
+            panel.show();
+        } else {
+            menu.show({x: 0, y: root.height});
+        }
+    }
+
+    function pick(match: int) {
+        if (match >= 0 && match < root.matches.length) {
+            panel.close();
+            root.selected(root.matches[match]);
+        }
+    }
 
     menu := ContextMenuArea {
         Menu {
@@ -809,65 +848,7 @@ export component Dropdown inherits Rectangle {
     area := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
-        clicked => { menu.show({x: 0, y: root.height}); }
-    }
-
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 8px;
-        spacing: 6px;
-        Text {
-            text: root.value;
-            color: Theme.foreground;
-            font-size: Theme.size-body;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
-        }
-        VerticalLayout {
-            alignment: center;
-            Icon { source: Icons.chevron-down; tint: Theme.dim-foreground; width: 13px; height: 13px; }
-        }
-    }
-}
-
-// A picker for a list too long to scan: the same face as Dropdown, but it
-// opens a panel with a search field over the matches. The caller filters
-// (`matches` is what to show for `query`) and gets the chosen label back.
-export component SearchDropdown inherits Rectangle {
-    in property <string> value;
-    in property <[string]> matches;
-    in property <string> placeholder: "Search";
-    in property <string> empty-text: "No matches";
-    in-out property <string> query;
-    callback query-edited(string);
-    callback selected(string);
-
-    min-height: 32px;
-    background: Theme.card;
-    border-radius: Theme.radius-control;
-    border-width: 1px;
-    border-color: area.has-hover || self.open ? Theme.border-strong : Theme.border;
-    property <bool> open: false;
-    // Rows shown before the list scrolls.
-    property <int> shown: min(8, max(1, root.matches.length));
-
-    public function show() {
-        root.query = "";
-        root.query-edited("");
-        root.open = true;
-        panel.show();
-    }
-
-    function pick(label: string) {
-        root.open = false;
-        panel.close();
-        root.selected(label);
-    }
-
-    area := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.show(); }
+        clicked => { root.open(); }
     }
 
     HorizontalLayout {
@@ -891,60 +872,91 @@ export component SearchDropdown inherits Rectangle {
     panel := PopupWindow {
         x: 0;
         y: root.height + 4px;
-        width: root.width;
-        height: 32px + 8px + 8px + 4px + root.shown * 28px;
+        // A narrow field still gets a list wide enough to read.
+        width: max(root.width, 220px);
+        // Sized for the full list and never changed while open: the panel
+        // shrinks inside it as matches drop out, so the search field stays
+        // put even where the popup was moved up to fit the window.
+        height: 52px + root.menu-limit * root.item-height;
         close-policy: close-on-click-outside;
 
+        // The space the panel gave up still belongs to the popup; a click
+        // there is a click outside.
+        TouchArea {
+            clicked => { panel.close(); }
+        }
+
         Popover {
+            y: 0;
+            // Search field, padding and spacing, then the rows.
+            height: 52px + root.shown * root.item-height;
             border-radius: Theme.radius-card;
             drop-shadow-blur: 16px;
             drop-shadow-offset-y: 6px;
             // The panel's contents are created each time it opens: type
             // straight away.
             init => { search.focus-input(); }
-            VerticalLayout {
-                padding: 8px;
-                spacing: 4px;
-                search := TextField {
-                    has-icon: true;
-                    icon: Icons.search;
-                    placeholder: root.placeholder;
-                    text <=> root.query;
-                    edited(t) => { root.query-edited(t); }
-                    // Enter takes the best match.
-                    accepted => {
-                        if (root.matches.length > 0) {
-                            root.pick(root.matches[0]);
-                        }
+
+            function move(to: int) {
+                root.cursor = max(0, min(root.matches.length - 1, to));
+                // Keep the highlighted row in view.
+                if (root.cursor * root.item-height < -list.content-y) {
+                    list.content-y = -root.cursor * root.item-height;
+                } else if ((root.cursor + 1) * root.item-height > list.visible-height - list.content-y) {
+                    list.content-y = list.visible-height - (root.cursor + 1) * root.item-height;
+                }
+            }
+
+            FocusScope {
+                capture-key-pressed(e) => {
+                    if (e.text == Key.DownArrow) { move(root.cursor + 1); return accept; }
+                    if (e.text == Key.UpArrow) { move(root.cursor - 1); return accept; }
+                    return reject;
+                }
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 4px;
+                    search := TextField {
+                        vertical-stretch: 0;
+                        has-icon: true;
+                        icon: Icons.search;
+                        placeholder: root.search-placeholder;
+                        text <=> root.query;
+                        edited => { move(0); }
+                        accepted => { root.pick(root.cursor); }
                     }
-                }
-                if root.matches.length == 0: Text {
-                    height: 28px;
-                    text: root.empty-text;
-                    color: Theme.muted-foreground;
-                    font-size: Theme.size-label;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                if root.matches.length > 0: ListView {
-                    for m[i] in root.matches: Rectangle {
-                        height: 28px;
-                        border-radius: Theme.radius-control;
-                        background: item.has-hover ? Theme.hover
-                            : m == root.value ? Theme.primary-soft
-                            : transparent;
-                        item := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.pick(m); }
-                        }
-                        Text {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            text: m;
-                            color: Theme.foreground;
-                            font-size: Theme.size-body;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        if root.matches.length == 0: Text {
+                            text: "No matches";
+                            color: Theme.muted-foreground;
+                            font-size: Theme.size-label;
+                            horizontal-alignment: center;
                             vertical-alignment: center;
-                            overflow: elide;
+                        }
+                        list := ListView {
+                            for option[i] in root.matches: Rectangle {
+                                property <string> label: root.options[option];
+                                height: root.item-height;
+                                border-radius: Theme.radius-control;
+                                background: i == root.cursor || item.has-hover ? Theme.hover
+                                    : self.label == root.value ? Theme.primary-soft
+                                    : transparent;
+                                item := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.pick(i); }
+                                }
+                                Text {
+                                    x: 8px;
+                                    width: parent.width - 16px;
+                                    text: parent.label;
+                                    color: parent.label == root.value ? Theme.primary : Theme.foreground;
+                                    font-size: Theme.size-body;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
                         }
                     }
                 }
