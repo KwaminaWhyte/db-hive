@@ -176,6 +176,13 @@ export component AppWindow inherits Window {
     // Set by the controller: "DB Hive" for the first window, "DB Hive (2)"
     // and so on for windows opened later.
     in property <string> window-title: "DB Hive";
+    // On macOS the app draws under the title bar and the window buttons sit
+    // over the top bar's left end. Rust sets this to the room they need (0
+    // elsewhere and in full screen). Dragging the empty bar moves the window
+    // and a double-click zooms it, as a title bar would.
+    in property <length> title-bar-inset: 0px;
+    callback drag-window();
+    callback zoom-window();
 
     in-out property <Screen> screen: Screen.connections;
 
@@ -582,6 +589,17 @@ export component AppWindow inherits Window {
             // What the tools have: from the search to the window's edge.
             property <length> side-room: max(0px, (topbar.width - topbar.search-width) / 2 - 16px);
             property <bool> labels: topbar.side-room > (root.redis-enabled ? 520px : 440px);
+            // First, so every control drawn after it takes its own clicks.
+            // The drag starts once the pointer has moved a few pixels, not on
+            // the press, so a click and a double-click still arrive whole.
+            TouchArea {
+                moved => {
+                    if (self.pressed && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
+                        root.drag-window();
+                    }
+                }
+                double-clicked => { root.zoom-window(); }
+            }
             // Placed, not laid out in the row, for the reason given below.
             HorizontalLayout {
                 x: topbar.width - self.width - 8px;
@@ -677,8 +695,8 @@ export component AppWindow inherits Window {
             // placed, not laid out in the row: a width taken from the bar
             // inside the bar's own layout is a binding loop.
             if root.screen == Screen.workspace: HorizontalLayout {
-                x: 10px;
-                width: max(0px, (topbar.width - topbar.search-width) / 2 - 26px);
+                x: 10px + root.title-bar-inset;
+                width: max(0px, (topbar.width - topbar.search-width) / 2 - 26px - root.title-bar-inset);
                 height: topbar.height;
                 spacing: 10px;
                 VerticalLayout {

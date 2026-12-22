@@ -115,10 +115,89 @@ fn choose_renderer() {
     }
 }
 
+/// Room the macOS window buttons take at the left of the top bar, in
+/// logical pixels.
+#[cfg(target_os = "macos")]
+const TITLE_BAR_INSET: f32 = 76.0;
+
+/// On macOS the window has no title bar of its own: the app draws to the top
+/// edge and the window buttons sit over the top bar, as in Notes or Finder.
+/// Other systems keep their own title bar.
+fn select_backend() -> Result<(), slint::PlatformError> {
+    #[cfg(target_os = "macos")]
+    {
+        use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+        // `SLINT_BACKEND` still picks the renderer (low-memory mode).
+        slint::BackendSelector::new()
+            .backend_name("winit".into())
+            .with_winit_window_attributes_hook(|attributes| {
+                attributes
+                    .with_titlebar_transparent(true)
+                    .with_title_hidden(true)
+                    .with_fullsize_content_view(true)
+            })
+            .select()?;
+    }
+    Ok(())
+}
+
+/// The top bar stands in for the title bar: dragging its empty part moves
+/// the window, and a double-click zooms it.
+fn wire_title_bar(window: &Rc<AppWindow>) {
+    use slint::winit_030::WinitWindowAccessor;
+    let weak = window.as_weak();
+    window.on_drag_window(move || {
+        if let Some(w) = weak.upgrade() {
+            w.window().with_winit_window(|win| {
+                let _ = win.drag_window();
+            });
+        }
+    });
+    let weak = window.as_weak();
+    window.on_zoom_window(move || {
+        if let Some(w) = weak.upgrade() {
+            let win = w.window();
+            win.set_maximized(!win.is_maximized());
+        }
+    });
+    #[cfg(target_os = "macos")]
+    {
+        use slint::winit_030::{winit::event::WindowEvent, EventResult};
+        window.set_title_bar_inset(TITLE_BAR_INSET);
+        let weak = window.as_weak();
+        window.window().on_winit_window_event(move |_, event| {
+            if let (WindowEvent::Resized(_), Some(w)) = (event, weak.upgrade()) {
+                update_title_bar_inset(&w);
+            }
+            EventResult::Propagate
+        });
+    }
+}
+
+/// In full screen the window buttons are hidden, so the bar takes their
+/// room. Slint's own `is_fullscreen` does not see the green button's full
+/// screen, so ask winit. Called on resize and from the geometry poll, as
+/// winit may learn of the change after the last resize.
+#[cfg(target_os = "macos")]
+fn update_title_bar_inset(window: &AppWindow) {
+    use slint::winit_030::WinitWindowAccessor;
+    let Some(full) = window
+        .window()
+        .with_winit_window(|win| win.fullscreen().is_some())
+    else {
+        return;
+    };
+    let inset = if full { 0.0 } else { TITLE_BAR_INSET };
+    if window.get_title_bar_inset() != inset {
+        window.set_title_bar_inset(inset);
+    }
+}
+
 pub fn run() -> Result<(), slint::PlatformError> {
     install_panic_hook();
     // Before any other thread exists: it may set an environment variable.
     choose_renderer();
+    select_backend()?;
     // Read off the UI thread; Settings lists them once they are in.
     crate::font_list::preload();
 
@@ -227,6 +306,7 @@ pub fn window_count() -> usize {
 
 fn attach(window: &Rc<AppWindow>, ctx: &Rc<Ctx>, label: &str) {
     restore_geometry(window, label);
+    wire_title_bar(window);
 
     let ui = ctx.ui_id;
     window.window().on_close_requested(move || {
@@ -242,6 +322,8 @@ fn attach(window: &Rc<AppWindow>, ctx: &Rc<Ctx>, label: &str) {
     poll.start(TimerMode::Repeated, POLL, move || {
         if let Some(window) = weak.upgrade() {
             record(&poll_label, &window);
+            #[cfg(target_os = "macos")]
+            update_title_bar_inset(&window);
         }
     });
 
