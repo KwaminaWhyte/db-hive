@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.1
+
+- macOS: the window has no separate title bar any more. The app reaches the
+  top edge and the window buttons sit in the top bar, as in Notes or Finder.
+  Drag the empty part of the bar to move the window; double-click it to
+  zoom. In full screen the bar uses the space the buttons leave.
+
 ## 0.24.0
 
 - A new look across the whole app: calmer dark surfaces, softer text,

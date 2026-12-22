@@ -1877,7 +1877,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "dbhive-core"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "arboard",
  "async-trait",
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "dbhive-slint"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "chrono",
  "dbhive-core",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "dbhive-ui-model"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "chrono",
  "dbhive-core",
